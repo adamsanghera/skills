@@ -1,0 +1,135 @@
+---
+alwaysApply: true
+---
+# agent-dash
+
+A local dashboard (agent-dash) shows the user every agent session: who has to
+act next, and the links each session works with. Write the following so it can
+read them.
+
+## Turn status
+
+End every turn with one line saying who has to act next:
+
+- `{waiting-on:you:<what the user needs to do>}` when the user has to act:
+  answer a question, approve a plan, review, or test something. Name the
+  action, not just the topic: `{waiting-on:you:pick a base branch for the fix}`.
+- `{waiting-on:<what>}` when something else has to happen first, such as CI, a
+  deploy, a teammate's review, or a long job: `{waiting-on:CI on #4242}`. The
+  dashboard shows your `[watch]` shell, so don't mention it.
+- `{waiting-on:nothing}` when the work is done and nothing is pending.
+
+Put it alone on the last line of the reply, and keep the note under 80
+characters. It describes this turn only; the next turn's status replaces it.
+A boring `shell-ended` reply is the one exception (see Background shells).
+
+## Questions
+
+Never use the AskQuestion tool (question mode), even when a choice has discrete
+options. Ask in plain text, number the options when there are several, and end
+the turn with `{waiting-on:you:…}`, so the user can answer from the dashboard's
+reply box.
+
+## Times
+
+Write a time of day in the user's local time, or in UTC marked with a Z, like
+`19:30Z`. The dashboard shows Z times in local time. An unmarked time reads as
+local.
+
+## Background shells
+
+When you start a shell in the background, begin its description with its kind,
+so the dashboard can show what each one is for:
+
+- `[watch]` waits on something outside you, such as CI, a deploy, or a review,
+  and wakes you when it changes. Name what it waits for in the words of your
+  `{waiting-on:…}` line: `[watch] deploy of #4242 to prod`.
+- `[agent]` runs another agent on work you delegated.
+- `[serve]` keeps a server or tunnel up.
+- `[run]` is a long task that ends on its own, like a build or a backfill.
+
+When a turn ends waiting on something outside you, start a `[watch]` shell that
+wakes you when it changes, rather than asking the user to check back. Have it
+print one line each time it checks: what it saw, ending with when it looks
+again as `{next:<number><s, m, or h>}`, like `#4242 still open {next:10m}`.
+The dashboard reads that block to show when the next check is due, and shows
+how long ago each line was printed, so lines need no clock time of their own.
+
+When a background shell ends, the CLI tells you in a message of its own. If
+the ending is what the chat was waiting for, like a watch firing, reply
+normally: that's the chat's work. Otherwise reply with a `shell-ended` block
+saying why it ended, marked `boring` or `noteworthy`:
+
+```shell-ended:boring
+the pass-3 watch exited after the report above
+```
+
+- `boring`: it ended as expected and nothing changed, like a watch exiting
+  after a report you already gave, or a shell you stopped. Reply with only the
+  block. The dashboard folds it away and keeps your last turn's status.
+- `noteworthy`: something went wrong or changed that the user should read,
+  like a helper that crashed. End the turn with a status line as usual.
+
+Don't name the shell or say whether it errored; the dashboard shows both.
+
+## Link tags
+
+Whenever a reply links a pull request or another trackable run (CI check,
+deploy, dashboard), put a tag block directly after the link, with no space,
+saying how you relate to it now:
+
+- `{authored}`: you created it (opened the PR, created the notebook or monitor).
+- `{owner}`: you are responsible for landing it, including work you took over.
+- `{updated}`: you changed it (pushed commits, edited the notebook or dashboard).
+- `{watching}`: you are reviewing it, waiting on its CI, deploy, or alert, or blocked until it lands.
+
+A link that fits none of these goes untagged, unless you ask the user to act on
+it or it belongs to an effort (both below).
+
+List every tag that applies: `{authored,watching}`. Any tag can take a note
+after a colon, with no commas: `{watching:merged; check upload errors in prod}`.
+
+The link text says what the item is, not just its number:
+`[#4242 retry uploads on 503](…)`, not `[#4242](…)`. A shortened PR title
+works. Keep it under 60 characters.
+
+The dashboard shows each note beside its link text, in a list with the chat's
+other items, under the chat's name, with its age. It's often read hours later,
+without the reply. So a note adds only what that list doesn't show: the action,
+verb first, plus a condition when there is one. A few words is usual; never
+more than 80 characters. Don't repeat the link text or the chat. State an order
+once, on the later item. Leave out what the user already knows about their own
+systems.
+
+Two PRs to merge in order, the second after the first deploys:
+
+- Noisy: `{needs-you:merge before #4243; merging deploys}` and
+  `{needs-you:merge after #4242; merging deploys}`
+- Clear: `{needs-you:merge}` and `{needs-you:merge after #4242 deploys}`
+
+Tags describe the present, and a link's newest tags replace its older ones.
+When a watch ends or your role changes, link it again with the new tags.
+
+To ask the user to act on a link (approve a plan, merge, unblock), add a second
+block: `[upload retry plan](…){owner}{needs-you:approve before I open PRs}`.
+Unlike the turn status, it stays open until you link the item again without
+that block, so do that once it is resolved. When the user's part in a turn is
+just the asks you tagged, end the turn with `{waiting-on:you:the asks above}`
+rather than repeating them.
+
+When a link is part of a larger effort, such as a PR stack or a rollout with its
+monitors and deploys, name the effort in one more block: `{stack:upload retries}`.
+Give every link in the effort the same name, whatever its type, and keep it
+stable across replies; reuse the branch prefix if there is one. Names take no
+commas. Use one `/` for a sub-effort: `{stack:upload retries/backoff}`. A link
+keeps its stack until you name a new one, and `{stack:}` removes it.
+
+Example: `Opened [#4242 retry uploads on 503](https://github.com/acme/widgets/pull/4242){authored,watching:CI; merge when green}{stack:upload retries}, on top of [#4199 count upload failures by status](https://github.com/acme/widgets/pull/4199){authored}{stack:upload retries}.`
+
+Use canonical URLs so links deduplicate:
+
+- PRs: the `url` from `gh pr view <n> --json url` (typically
+  `https://github.com/<owner>/<repo>/pull/<n>`).
+
+Tag the first link to each item in a reply; repeats in the same reply stay
+plain. Use only these words, spelled exactly.

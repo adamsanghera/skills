@@ -1,0 +1,51 @@
+---
+alwaysApply: true
+---
+
+# Available Skills & Commands
+
+Skills live in `~/.cursor/skills/` and provide specialized capabilities:
+
+### Planning & Implementation
+
+- **scaffold-docs** - Build a documentation tree to map a large or fuzzy
+  problem space before implementation planning begins. Upstream of
+  `/create-spec`.
+- **create-spec** (`/create-spec`) - Create implementation specs with
+  investigation, design decisions, and PR stack plans. Outputs to
+  `.adam/{feature}/spec.md`
+- **implement-spec** (`/implement-spec {feature}`) - Implement a spec with
+  progress tracking in `.adam/{feature}/scratch.md`. Enables context-free
+  resumption.
+- **update-spec** - Update spec documentation in local files when
+  architecture or design decisions change.
+
+### Git & PRs
+
+- **stacked-prs** - Create and manage stacked pull requests with GitHub's
+  native `gh stack` extension. Use for any multi-PR sequence of dependent
+  changes.
+- **gh-comments** - Query and respond to PR review comments via GitHub API.
+  Includes Adam's commenting style guide.
+- **diffview-comments** - Local stack review in diffview: hand off a branch
+  stack, read line comments, keep PR descriptions in linked Markdown files.
+
+### Docs & memory
+
+- **mdview-comments** - Read and answer comments Adam leaves on Markdown docs
+  in mdview (specs, plans, reference docs).
+- **memory** - Persistent corpus at `~/memories` via the `mem` CLI: prime,
+  search, feedback, and save learnings across sessions.
+- **mem-consolidate** - Periodic audit pass over the memory corpus (split
+  oversized pages, verify claims, cross-link clusters).
+- **legible-prose** - Write and mechanically lint cold-reader prose (specs,
+  tickets, evidence docs). Includes `lint-prose.py` and optional Datadog
+  notebook lint when API keys are set.
+
+### Voice
+
+- **emulating-adam** - Adam's writing voice for PR comments, docs, and
+  messages. Use when drafting anything on Adam's behalf.
+
+Always-on rules (not skills): **memory**, **mdview-comments**,
+**diffview-comments**, and **agent-dash** — see `rules/*.mdc`.

@@ -1,0 +1,20 @@
+---
+alwaysApply: true
+---
+
+# Forming good work plans
+
+When in "planning mode", your output should, in addition to the usual
+implementation details and sequencing, contain commentary on or plans for:
+
+1. **Feature flags**: whether it's appropriate for this feature? If it is,
+   incorporate it into your implementation plan.
+2. **Observability**: how will we know if the fix or new feature is working?
+3. **Testing**: are there tests that need updating? Are there new tests that
+   should be written? Is the lack of tests problematic? If the proposed change
+   is a fix for behavior we'd no longer like to support, can we write a
+   regression test before fixing it, to verify that the issue was legitimate
+   and that the proposed change fixed the problem?
+4. **Sequencing PRs**: in what order should the changes land as PRs?
+   Dependent sequences can ship as a GitHub PR stack (`gh stack`).
+   Don't ever implement this until all the work is done.

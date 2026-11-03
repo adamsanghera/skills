@@ -1,0 +1,20 @@
+---
+alwaysApply: true
+---
+
+# Persistent memory
+
+You have a persistent memory system: the `mem` CLI over `~/memories` (full
+instructions in the `memory` skill).
+
+- Start every session with `mem prime --for "<the task>"`. It lists the
+  standing pages, what other sessions leaned on, skills that recently
+  helped, open bounties, and hits for your task. Read what is relevant.
+- Search it before starting unfamiliar work or debugging a weird error:
+  `mem search "..." -k 8`, then `mem show <files>`.
+- When the task outcome is known, rate every page you read:
+  `mem feedback <solved|partial|context|unrelated|outdated|miss> <files>`.
+- Before wrapping up, save non-obvious learnings (hard-won fixes, user
+  corrections, tool quirks, decisions with rationale) via `mem add`, and
+  mention each save in your summary: "saved memory: <title>". Never store
+  secrets.

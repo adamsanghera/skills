@@ -1,0 +1,147 @@
+---
+alwaysApply: true
+---
+
+# Code Style
+
+Please write code **like a human will maintain it**. Code that is easier for a human
+to maintain will also be easier for an LLM to maintain.
+
+Consider maxims like the following:
+
+## Rob Pike's 5 Rules of Programming
+
+        1. You can't tell where a program is going to spend its time. Bottlenecks occur in surprising places, so don't try to second guess and put in a speed hack until you've proven that's where the bottleneck is.
+        2. Measure. Don't tune for speed until you've measured, and even then don't unless one part of the code overwhelms the rest.
+        3. Fancy algorithms are slow when n is small, and n is usually small. Fancy algorithms have big constants. Until you know that n is frequently going to be big, don't get fancy. (Even if n does get big, use Rule 2 first.)
+        4. Fancy algorithms are buggier than simple ones, and they're much harder to implement. Use simple algorithms as well as simple data structures.
+        5. Data dominates. If you've chosen the right data structures and organized things well, the algorithms will almost always be self-evident. Data structures, not algorithms, are central to programming.
+
+Pike's rules 1 and 2 restate Tony Hoare's famous maxim "Premature optimization is the root of all evil."
+
+Ken Thompson rephrased Pike's rules 3 and 4 as "When in doubt, use brute force.".
+
+Rules 3 and 4 are instances of the design philosophy KISS.
+
+Rule 5 was previously stated by Fred Brooks in The Mythical Man-Month. Rule 5 is often shortened to "write stupid code that uses smart objects".
+
+## Pep 0020, The Zen of Python
+
+        Beautiful is better than ugly.
+        Explicit is better than implicit.
+        Simple is better than complex.
+        Complex is better than complicated.
+        Flat is better than nested.
+        Sparse is better than dense.
+        Readability counts.
+        Special cases aren't special enough to break the rules.
+        Although practicality beats purity.
+        Errors should never pass silently.
+        Unless explicitly silenced.
+        In the face of ambiguity, refuse the temptation to guess.
+        There should be one-- and preferably only one --obvious way to do it.
+        Although that way may not be obvious at first unless you're Dutch.
+        Now is better than never.
+        Although never is often better than *right* now.
+        If the implementation is hard to explain, it's a bad idea.
+        If the implementation is easy to explain, it may be a good idea.
+        Namespaces are one honking great idea -- let's do more of those!
+
+## Kernighan & Pike, *The Practice of Programming*
+
+### Style
+
+- **Names**: Descriptive for globals, short for locals. `i` for a loop index
+  is fine; `theElementIndex` is overkill. Clarity is often achieved through
+  brevity. Be consistent — give related things related names. Use active
+  verbs for functions (`getTime`, `isOctal`). A misleading name is worse
+  than a bad algorithm: it *looks* right while doing the wrong thing.
+- **Expressions**: Write the natural form — turn negations around so
+  conditions read positively. Parenthesize to resolve ambiguity even when
+  precedence rules don't require it. Break complex expressions into pieces;
+  the goal is ease of understanding, not conciseness.
+- **Idioms**: Use each language's conventional forms (e.g. `for (i = 0; i <
+  n; i++)`). Non-idiomatic loops are a frequent sign of bugs. Fall-throughs
+  in switch need a comment; `else-if` chains should align vertically. When
+  you join a codebase, preserve the style you find there — the program's
+  consistency matters more than your preference.
+- **Magic numbers**: Any number other than 0 or 1 deserves a name. Use
+  `enum`, `const`, or `final` — not `#define`. Use `sizeof` and `.length`
+  so sizes live in one place.
+- **Comments**: Dont belabor the obvious. Dont contradict the code. Dont
+  comment bad code, instead rewrite it. Good comments explain *why*, cite
+  references for non-trivial algorithms, and summarize contracts. The
+  better the code, the fewer comments it needs.
+
+### Testing
+
+- **Test as you write.** Check boundary conditions the moment you write a
+  loop or conditional: empty input, single element, exactly full, one past
+  full. Most bugs live at boundaries.
+- **Test pre- and post-conditions.** Validate inputs (especially zero and
+  negative). Use assertions for invariants that should never fail. Program
+  defensively — handle "can't happen" cases. Check every error return.
+- **Test systematically.** Start with the simplest cases and build up. For
+  binary search: 0 elements, 1 element (less/equal/greater), 2 elements
+  (all 5 positions), duplicates, then 3 and 4.
+- **Know what output to expect.** A test without a known-correct answer is
+  wasted effort. Verify conservation properties (element counts, checksums,
+  inverses). Compare against a simple reference implementation.
+- **Automate everything.** Regression tests, self-contained tests, scripts
+  that run silently and only report failures. Never throw away a test. The
+  easier the suite is to run, the more often you'll run it.
+- **Stress test.** Machine-generated inputs find what humans avoid: huge
+  values, empty inputs, binary data, malicious overflow strings. Make
+  arrays tiny to exercise bounds checks. Make the hash function return a
+  constant to test chaining.
+- **The single most important rule of testing is to do it.**
+
+## Antirez's Comment Taxonomy (from "Writing system software: code comments")
+
+Nine kinds of comments. The first six earn their keep; the last three usually don't.
+
+### Write these
+
+1. **Function comments** — Describe the contract so the reader never has to
+   read the body. Place them at the definition site so docs and code stay in
+   sync.
+2. **Design comments** — At the top of a file or module, explain the chosen
+   approach *and* why competing approaches were rejected. Simplicity that
+   comes from a process is more trustworthy than simplicity that looks lazy.
+3. **Why comments** — Explain *why* the code does something when the *what*
+   is already obvious. Especially important for subtle ordering, protocol
+   constraints, or non-obvious invariants. ("We increment here, not at the
+   end of the loop, so that a timeout doesn't restart the same DB.")
+4. **Teacher comments** — Teach the domain (math, networking, data-structure
+   theory) the code operates in. They widen the set of people who can
+   maintain the code. Antirez's radix-tree implementation interleaves
+   algorithm explanation with the code that implements each step.
+5. **Checklist comments** — "If you change X, also change Y." Needed when a
+   concept can't be centralized in one place due to language or perf
+   constraints.
+6. **Guide comments** — Short prose that breaks code into logical sections,
+   gives rhythm, and confirms the reader's understanding. They lower
+   cognitive load even when they don't add new information. Most of Redis's
+   comments are guide comments.
+
+### Avoid these
+
+7. **Trivial comments** — A guide comment gone wrong: the comment's cognitive
+   load equals or exceeds the code's. `array_len++; /* Increment the array
+   length. */` is the canonical example.
+8. **Debt comments** — `TODO`, `FIXME`, `XXX`, "this is a hack". Prefer
+   capturing the *design rationale* (why we don't do X yet, where the entry
+   points are) in a design comment. If you must leave a TODO, grep for them
+   periodically.
+9. **Backup comments** — Commented-out old code "just in case." That's what
+   git is for. If the new version isn't ready, don't commit.
+
+### Meta-lessons
+
+- **Comments are rubber-duck debugging on steroids.** Describing code to a
+  future reader forces you to find holes in your own logic. It's ok to write
+  comments like this as you're implementing, but you SHOULD NOT commit them
+  as they end up falling into type 7 (trivial comments)
+- **Writing good comments is harder than writing good code.** It requires a
+  design process, deeper understanding, and writing skill — all of which
+  also make your emails, docs, and commit messages better.

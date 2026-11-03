@@ -1,0 +1,57 @@
+---
+alwaysApply: true
+---
+
+# Spec workflow
+
+For non-trivial work, follow this workflow:
+
+1. **Plan**: Investigate, design, plan PR stack → `.adam/{feat}/spec.md`
+2. **Implement**: Build PRs, track progress → `.adam/{feat}/scratch.md`
+3. **Pre-review pass**: Before opening or refreshing PRs for review, walk the
+   full stack diff against the checklist below. Fix findings and fold them
+   into the owning commits so reviewers never see them.
+4. **Resume**: If context is lost, read `spec.md` + `scratch.md` +
+   `gh stack list` (or `git log`) to continue
+
+Key files:
+
+- `.adam/{feat}/spec.md` - The full plan (self-contained, context-free readable)
+- `.adam/{feat}/scratch.md` - Progress, speedbumps, learnings (updated frequently)
+
+Every spec.md starts with the checklist below, verbatim, so the pass is part
+of the plan from day one.
+
+## Pre-review checklist (paste at the top of every spec)
+
+> Distilled from recurring review feedback; walk the whole stack diff against
+> it after implementation, before requesting review.
+>
+> Comments (apply `coding-style.mdc`'s Antirez taxonomy):
+>
+> - Every surviving comment must be classifiable as one of the taxonomy's six
+>   worthwhile types (function, design, why, teacher, checklist, guide).
+>   A comment that restates the code is a trivial comment (type 7): delete
+>   it. Self-evident tracing or logging calls need no comment.
+> - Function contracts live at the definition, never the call site — the
+>   reader clicks through (the taxonomy's placement rule for type 1).
+> - Rubber-duck narration written while implementing does not get committed
+>   (the taxonomy's meta-lesson): PR-description context — motivation,
+>   evidence, ticket numbers — belongs in the PR body, not the source. Never
+>   put issue/ticket identifiers in code or committed docs.
+> - Inline why/guide comments that survive: one sentence, in the file's
+>   existing style. Length is earned only by genuine design/teacher comments
+>   per the taxonomy — AI-sloppy paragraphs are neither.
+>
+> Naming and links:
+>
+> - Use the project's established nomenclature; don't coin codenames in
+>   committed artifacts. Check existing docs for the term the team already
+>   uses.
+> - Every link (doc, dashboard, run) carries a terse in-place statement of
+>   why it's relevant. Tangential links get dropped, not annotated.
+>
+> Prior art:
+>
+> - Before proposing a new dashboard, monitor, metric, or doc, search for the
+>   existing one and extend it when it already covers the problem.
