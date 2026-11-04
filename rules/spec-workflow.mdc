@@ -19,10 +19,23 @@ Key files:
 - `.adam/{feat}/spec.md` - The full plan (self-contained, context-free readable)
 - `.adam/{feat}/scratch.md` - Progress, speedbumps, learnings (updated frequently)
 
-Every spec.md starts with the checklist below, verbatim, so the pass is part
-of the plan from day one.
+Every spec.md embeds the checklist below in an **HTML comment** immediately
+after the `#` title (hidden in mdview; agents read the raw file). Keep the
+checklist verbatim so the pre-review pass is part of the plan from day one.
 
-## Pre-review checklist (paste at the top of every spec)
+## Pre-review checklist (embed in every spec.md)
+
+```markdown
+# Feature name
+
+<!--
+Pre-review checklist (for agents; hidden in mdview):
+
+(paste the checklist body from this rule, without blockquote prefixes)
+-->
+```
+
+Checklist body (verbatim inside the comment):
 
 > Distilled from recurring review feedback; walk the whole stack diff against
 > it after implementation, before requesting review.
