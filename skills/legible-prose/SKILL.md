@@ -180,6 +180,10 @@ The same rules, applied to cells in Datadog or any markdown evidence doc:
 `scripts/lint-prose.py` is advisory. It reads text from stdin or files and
 reports rule hits with excerpts; exit code is 0 unless `--exit-nonzero`.
 
+Inline `[text](https://…)` links still trip `agent-key`, and link text that is
+an id, like `[#1234]`, trips `link-text-is-key`. Use reference-style links, or
+name the change in prose and put URLs under a Sources line.
+
 ```bash
 # any text
 pbpaste | python3 ~/.cursor/skills/legible-prose/scripts/lint-prose.py

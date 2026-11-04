@@ -253,6 +253,11 @@ maintaining three kinds of consistency across the tree:
   (Purpose → Evidence → Implications). Section indexes stay current.
 - **Tonal**: docs are factual reference material, not persuasive prose.
   Same level of detail and citation rigor throughout.
+- **Coined terms**: when a doc or series introduces project-specific
+  vocabulary, open with a **Terms** section (series indexes: a short **Terms
+  used below**) before using the words in findings. Give one worked picture
+  (a number line, example IDs, or one record's rows) per coined term — a
+  formula alone is not enough.
 - **Connective**: docs cross-reference each other. When a finding in
   one doc is relevant to another, add the link immediately.
 
@@ -291,6 +296,15 @@ spawn sub-agents to parallelize. Each sub-agent gets:
 File ownership boundaries are critical. Sub-agents that share files
 will clobber each other.
 
+After parallel topic sub-agents finish a series, spawn one **fold**
+sub-agent that owns every doc in the series and merges cross-doc routing
+notes (the lead should not edit those files in parallel). When a series
+completes, synthesize tensions in the series `x0` overview before
+starting the next decade.
+
+Parallel sub-agents should not each `mem add` the same fact — the lead
+merges duplicates and reindexes once.
+
 **Resolving markers**: As investigation proceeds, actively resolve
 `TODO` and `NOTE(unverified:*)` markers:
 - `TODO(investigate:*)` — resolve by doing the investigation and
@@ -321,7 +335,11 @@ is to make them.
 2. **Spawn review agents.** Each writes a `reviews/{filename}.review.md`
    per doc with: verdict (sound / minor-issues / needs-revision),
    2-3 sentence summary, validated claims, uncited statistics,
-   clarity issues, cross-reference issues.
+   clarity issues, cross-reference issues. If a subagent will return a
+   list the lead must act on later (appendix rows, cross-doc fixes),
+   tell it to append the same list to `scratch.md` under a dated
+   heading — subagent final reports are not kept in agent transcripts
+   after summarization.
 
 3. **Synthesize** into `reviews/00-summary.md` with aggregate verdicts,
    systemic issues, and a prioritized fix list.
