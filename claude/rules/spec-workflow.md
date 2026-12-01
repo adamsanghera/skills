@@ -1,0 +1,1 @@
+../../rules/spec-workflow.mdc

@@ -1,7 +1,7 @@
 ---
 name: implement-spec
 description: Implement a spec from .adam/{feature}/spec.md with progress tracking. Use when resuming work or starting implementation of an existing spec.
-args: "{feature-name} - The feature directory name under .adam/"
+argument-hint: "[feature-name]"
 allowed-tools:
   - "Write(/tmp/pr-body-*.md)"
 ---
@@ -9,6 +9,9 @@ allowed-tools:
 # Implement Spec Skill
 
 Implement specs with rigorous progress tracking for context-free resumption.
+
+`{feature-name}` is the directory name under `.adam/`. If it was passed as an
+argument, it is: $ARGUMENTS
 
 ## When to Use
 
@@ -25,7 +28,7 @@ Implement specs with rigorous progress tracking for context-free resumption.
    `git log --oneline -10` (and `gh stack view` if a stack is in flight)
 5. **Determine current state**: What's done? What's in progress? What's next?
 6. **Activate skills that might be relevant to this task** (e.g. gh-comments) —
-   the index is in `~/.cursor/rules/available-skills.mdc`
+   check the available-skills list your harness provides
 
 ## Scratch.md Structure
 
@@ -141,7 +144,7 @@ to research, record it as a speedbump:
 ### 4. Create PR
 
 **Multi-PR feature (the usual case)**: use GitHub's native stacked PRs —
-read the `stacked-prs` skill (`~/.cursor/skills/stacked-prs/SKILL.md`) for
+read the `stacked-prs` skill (`../stacked-prs/SKILL.md`, next to this skill's directory) for
 the full workflow. In short:
 - First PR: `gh stack init` (names the first branch)
 - Each layer: `gh stack add -Am "{message}"` after validating

@@ -185,12 +185,14 @@ an id, like `[#1234]`, trips `link-text-is-key`. Use reference-style links, or
 name the change in prose and put URLs under a Sources line.
 
 ```bash
+# ${CLAUDE_SKILL_DIR} is this skill's directory (Claude Code fills it in;
+# in Cursor use ~/.cursor/skills/legible-prose)
 # any text
-pbpaste | python3 ~/.cursor/skills/legible-prose/scripts/lint-prose.py
-python3 ~/.cursor/skills/legible-prose/scripts/lint-prose.py spec.md notes.md
+pbpaste | python3 ${CLAUDE_SKILL_DIR}/scripts/lint-prose.py
+python3 ${CLAUDE_SKILL_DIR}/scripts/lint-prose.py spec.md notes.md
 
 # optional: Datadog notebook markdown cells (DD_API_KEY, DD_APP_KEY, optional DD_SITE)
-~/.cursor/skills/legible-prose/scripts/lint-notebook.sh 324579
+${CLAUDE_SKILL_DIR}/scripts/lint-notebook.sh 324579
 ```
 
 Rules it checks: `long-sentence` (35+ words), `semicolon`, `allcaps-label`,

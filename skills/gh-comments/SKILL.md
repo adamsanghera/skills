@@ -1,3 +1,8 @@
+---
+name: gh-comments
+description: Query and respond to GitHub PR review comments (inline review comments, issue-level comments, and review threads, including bot comments like BugBot) via the `gh` CLI, in Adam's commenting style. Use when asked to check, read, address, reply to, or resolve comments or feedback on a GitHub pull request.
+---
+
 # GitHub PR Comments Skill
 
 Query and respond to PR review comments using GitHub's API via the `gh` CLI.

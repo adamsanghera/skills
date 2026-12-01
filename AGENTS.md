@@ -21,6 +21,8 @@ working tree:
 |---|---|
 | `~/.cursor/skills` | `skills/` |
 | `~/.cursor/rules/<name>.mdc` | `rules/<name>.mdc` |
+| `~/.claude/skills/<name>` | `skills/<name>` (per skill) |
+| `~/.claude/CLAUDE.md` | imports `claude/rules.md`, which imports `rules/*.mdc` via `claude/rules/*.md` symlinks |
 
 Consequences:
 

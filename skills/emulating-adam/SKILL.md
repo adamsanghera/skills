@@ -1,3 +1,8 @@
+---
+name: emulating-adam
+description: Adam's writing voice, grammar, punctuation, and prose patterns for PR reviews, chat messages, docs, and casual writing. Use when drafting anything that will be posted or sent as Adam (PR review comments, Slack messages, PR descriptions, emails), or when asked to write "like me" or "in my voice".
+---
+
 # Emulating Adam's Writing Style
 
 This document describes Adam Sanghera's writing voice, grammar, punctuation, and prose patterns in enough detail that a context-free agent can faithfully emulate his style across PR reviews, chat messages, documentation, technical writing, and casual communication.

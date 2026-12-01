@@ -110,7 +110,8 @@ Toy-sized local data lies — use the most realistic dataset available.
 
 ## High-Level Spec Template (spec.md)
 
-Wrap the pre-review checklist from `spec-workflow.mdc` in an HTML comment
+Wrap the pre-review checklist from `rules/spec-workflow.mdc` (at
+`../../rules/spec-workflow.mdc` from this skill's directory) in an HTML comment
 immediately after the title so mdview readers skip it; agents still read the
 raw file before opening PRs (see **Pre-review checklist in spec.md** below).
 
@@ -302,7 +303,8 @@ Don't proceed with ambiguity - capture decisions in the spec.
 ## Pre-review checklist in spec.md
 
 When writing `spec.md`, embed the full pre-review checklist from
-`rules/spec-workflow.mdc` in an HTML comment right after the `#` title. mdview
+`rules/spec-workflow.mdc` (`../../rules/spec-workflow.mdc` from this skill's
+directory) in an HTML comment right after the `#` title. mdview
 and similar readers hide `<!-- … -->`; agents implementing the spec still see
 it in the file and must run that pass before requesting review.
 
