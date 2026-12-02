@@ -72,6 +72,9 @@ not need to. Write so they can act on the text without asking anyone.
       fine.
     - The pivot frame ("what started as X is now Y", "X has become Y").
       Say what it is now, with a date. History goes in the log.
+    - A label in front of the claim ("What you're looking at: the
+      persistence layer." "Honest note: notify is tangled."). Delete the
+      label. If the content needs a home, give it a section title.
     - Lists of three for rhythm ("faster, cheaper, and simpler"). Use the
       number of items there are. Cut the one that is padding.
     - An appended tail after a comma ("lines per node, each a drill-down
@@ -206,6 +209,7 @@ Rules it checks: `long-sentence` (35+ words), `semicolon`, `allcaps-label`,
 `defines-known-term`. Rule 11's shapes: `leading-question` (a question of
 five words or fewer that the next sentence answers) and `teaser-sentence`
 (a one-line paragraph of six words or fewer with no number). Also
+`label-opener` ("What you're looking at:", "Honest note:", "TL;DR:"),
 `contrast-frame`, `pivot-frame`, and `nominalization` (`the X-tion of Y`,
 skipping nouns that name things, like `version` and `instance`). Fenced
 code is skipped.

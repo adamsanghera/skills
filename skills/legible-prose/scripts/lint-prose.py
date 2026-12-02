@@ -103,6 +103,16 @@ LABEL_LINE = re.compile(r"^[A-Z]\w*:")
 # interrogatives are left alone: the board's open-questions fields are a
 # question followed by why it matters, which is the right shape there.
 LEADING_QUESTION_MAX_WORDS = 5
+# A framing label in front of the sentence that carries the content
+# ("What you're looking at: ...", "Honest note: ..."). Field labels like
+# "Sources:" or "Status:" are not on the list.
+LABEL_OPENER = re.compile(
+    r"^(?:what you(?:'re| are) (?:looking at|seeing)|here'?s what you(?:'re| are) (?:looking at|seeing)"
+    r"|(?:an? )?(?:honest|quick|important|key|side|short) (?:note|caveat|takeaway|version)"
+    r"|the (?:short|tl;?dr|honest) (?:version|answer|truth)|bottom line|tl;?dr|key takeaway|in short"
+    r"|in summary|net net|the upshot|big picture|heads[- ]up)\s*:",
+    re.I,
+)
 # "not only X but also Y", "isn't about X, it's about Y", "is not a X, but a Y"
 # inside one sentence. A trailing ", not just Y" is a scope statement, not
 # the frame, so the first branch needs the second half.
@@ -218,6 +228,8 @@ def lint_sentence(s, nxt, kind, hit):
         hit("long-sentence", s, f"{n} words")
     if ";" in s:
         hit("semicolon", s, "split into sentences")
+    if LABEL_OPENER.match(s.lstrip("*_`\"'([")):
+        hit("label-opener", s, "delete the label and start with the claim")
     if PROCESS_OPENERS.match(s.lstrip("*_`\"'([")):
         hit("process-narration", s, "state the finding, not the step you took")
     if INLINE_CORRECTION.search(s):
