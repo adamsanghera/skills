@@ -164,6 +164,8 @@ tables, code blocks, etc. Instead:
 1. Use the `Write` tool to create `/tmp/pr-body-{branch-or-number}.md`
 2. Pass it via `--body-file` on `gh pr create` / `gh pr edit`
 
+Write every description for a reader with almost no context: someone who knows the tools but not this project. Explain the code or system the PR touches before the change, show the current code and the new code, use real output or numbers, and avoid project-internal terms (or define them).
+
 PR descriptions must include:
 - **Context**: What is the bigger goal this PR serves? (esp. if part of a
   multi-PR sequence)

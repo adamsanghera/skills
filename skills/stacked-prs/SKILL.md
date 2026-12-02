@@ -101,6 +101,8 @@ breaks markdown). Instead:
 1. Use the `Write` tool to create `/tmp/pr-body-<branch-or-number>.md`
 2. Apply it: `gh pr edit <number> --body-file /tmp/pr-body-<...>.md`
 
+Write every description for a reader with almost no context: someone who knows the tools but not this project. Explain the code or system the PR touches before the change, show the current code and the new code, use real output or numbers, and avoid project-internal terms (or define them).
+
 Include:
 - **Stack Context**: What is the bigger goal of this stack?
 - **What?** (optional for small changes): Super terse, focus on what not why
