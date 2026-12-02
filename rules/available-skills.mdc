@@ -4,7 +4,9 @@ alwaysApply: true
 
 # Available Skills & Commands
 
-Skills live in `~/.cursor/skills/` and provide specialized capabilities:
+Skills live in `~/.cursor/skills/` (Cursor) and `~/.pi/agent/skills/<name>`
+(Pi). Both point at the same files, except a Pi link that already pointed
+somewhere else.
 
 ### Planning & Implementation
 
@@ -49,3 +51,5 @@ Skills live in `~/.cursor/skills/` and provide specialized capabilities:
 
 Always-on rules (not skills): **memory**, **mdview-comments**,
 **diffview-comments**, and **agent-dash** — see `rules/*.mdc`.
+**agent-dash** is Cursor's session dashboard. Pi does not load it; Pi's
+standing file is `pi/AGENTS.md`.

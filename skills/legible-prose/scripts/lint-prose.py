@@ -22,7 +22,7 @@ ACRONYMS = {
     "HTML", "HTTPS", "HTTP", "UTC", "AURORA", "REDIS", "POSTGRES", "PGBOUNCER",
     "INDEXEDDB", "VERCEL", "GITHUB", "CROSS", "DELETE", "DEFER", "OPTIMIZE",
     "MEASURE", "MEASURE-AFTER", "SCRAM", "SASL", "OAUTH", "GRPC", "MCP", "SSE",
-    "RSC", "TTFT", "TOTAL", "ARCHIVED",
+    "RSC", "TTFT", "TOTAL", "ARCHIVED", "VAPID", "HTMX", "WAL", "TLS", "ERD",
 }
 # ARCHIVED and the tier names are allowed as words; the rule targets status
 # labels used as sentence prefixes ("VERIFYING 2026-08-26:"), matched below.
@@ -68,6 +68,33 @@ DOUBLE_HEDGE = re.compile(r"\b(roughly|about|approx\w*|around)\s*~|~\s*(roughly|
 FAKE_DASH = re.compile(r"\s--\s")
 # Em dashes always; en dashes only when not joining a numeric range (97–98%).
 EM_DASH = re.compile(r"—|(?<!\d)–(?!\d)")
+# Rule 11: the appended tail ("lines per node, each a drill-down link"). A
+# noun phrase bolted on after a comma at the end of a sentence restates what
+# the sentence already said. Make it a sentence or delete it.
+COMMA_TAIL = re.compile(
+    r",\s*(?:each|one|the|no|not|another|both|all)\s+(?:[\w-]+\s+){0,5}[\w-]+[.!?][\")']?\s*$",
+    re.I,
+)
+# Rule 9: adverbs that add heat, not information.
+FILLER_ADVERBS = {
+    "very", "really", "quite", "simply", "merely", "truly", "genuinely",
+    "basically", "essentially", "incredibly", "remarkably", "extremely",
+    "absolutely", "totally", "completely", "utterly", "beautifully", "nicely",
+}
+# Rule 9: stock phrases that say twice what one word says.
+REDUNDANCY = [
+    (re.compile(r"\beach and every\b", re.I), "every"),
+    (re.compile(r"\bfirst and foremost\b", re.I), "first"),
+    (re.compile(r"\bbasic fundamentals?\b", re.I), "fundamentals"),
+    (re.compile(r"\bend result\b", re.I), "result"),
+    (re.compile(r"\bpast history\b", re.I), "history"),
+    (re.compile(r"\bfuture plans?\b", re.I), "plans"),
+    (re.compile(r"\bpersonal opinion\b", re.I), "opinion"),
+    (re.compile(r"\babsolutely essential\b", re.I), "essential"),
+    (re.compile(r"\bnew innovation\b", re.I), "innovation"),
+    (re.compile(r"\bcombine[sd]? together\b", re.I), "combine"),
+    (re.compile(r"\bvery unique\b", re.I), "unique"),
+]
 
 # Rule 11: feature-writing beats that stage a fact instead of stating it.
 TEASER_MAX_WORDS = 6
@@ -118,6 +145,7 @@ NOMINAL_NOUNS = {
 }
 
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9~(\[\"'`])")
+FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
 FENCED_CODE = re.compile(r"```.*?```", re.S)
 HEADING_LINE = re.compile(r"(?m)^(#{1,6}\s.*)$")
 PARAGRAPH_SPLIT = re.compile(r"\n\s*\n|\n(?=\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|\|))")
@@ -129,12 +157,21 @@ def paragraphs(text):
     and blank-line-separated blocks are their own units; bold/italic markers
     are stripped so `**Lead.** Next` splits. Yields (kind, sentences) with
     kind in {"heading", "item", "body"}."""
+    text = FRONTMATTER.sub("", text)
     text = FENCED_CODE.sub("", text)
     text = HEADING_LINE.sub(r"\1\n", text)
     out = []
     for para in PARAGRAPH_SPLIT.split(text):
         raw = para.strip()
-        kind = "heading" if raw.startswith("#") else "item" if ITEM_START.match(raw) else "body"
+        kind = (
+            "heading"
+            if raw.startswith("#")
+            else "table-row"
+            if raw.startswith("|")
+            else "item"
+            if ITEM_START.match(raw)
+            else "body"
+        )
         para = re.sub(r"\*\*|__|(?<!\w)[*_](?!\w)", "", raw)
         para = re.sub(r"\s+", " ", para)
         if para:
@@ -193,7 +230,8 @@ def lint_sentence(s, nxt, kind, hit):
         if re.search(pat, s, re.I if pat != r"\bEV\b" else 0):
             hit("jargon", s, f"{pat.strip(chr(92)+'b')} → {repl}")
     for key_kind, pat in AGENT_KEY:
-        if pat.search(s):
+        # Table rows are the link fields rule 6 prescribes: paths belong there.
+        if kind != "table-row" and pat.search(s):
             hit("agent-key", s, f"{key_kind} in prose — move to a link, anchor, or Sources line")
             break
     if LINK_TEXT_IS_KEY.search(s):
@@ -204,6 +242,16 @@ def lint_sentence(s, nxt, kind, hit):
         hit("fake-dash", s, "not a dash; rewrite with a comma, colon, or second sentence")
     if EM_DASH.search(s):
         hit("em-dash", s, "splice: rewrite with a comma, colon, parentheses, or a second sentence")
+    if COMMA_TAIL.search(s):
+        hit("comma-tail", s, "an appended phrase after a comma: make it its own sentence or delete it")
+    for adv in FILLER_ADVERBS:
+        if re.search(rf"\b{adv}\b", s, re.I):
+            hit("filler-adverb", s, f"'{adv}' adds heat, not information")
+            break
+    for pat, repl in REDUNDANCY:
+        if pat.search(s):
+            hit("redundancy", s, f"say '{repl}'")
+            break
     for pat in KNOWN_TERM_DEFINITIONS:
         if pat.search(s):
             hit("defines-known-term", s, "the reader knows this term")

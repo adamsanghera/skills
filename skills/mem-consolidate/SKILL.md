@@ -33,7 +33,7 @@ Two ways to run it:
 
 - Reads. When `MEM_SESSION_KIND=consolidate` is set (the runner sets it),
   use `mem show` and `mem search` freely: tagged reads don't count as heat.
-  Otherwise read pages with the file-read tool and find related pages with
+  Otherwise read pages with the read tool and find related pages with
   `rg`, because untagged audit reads would inflate the heat this pass ranks
   by. `mem verify`, `mem stale`, `mem hot`, `mem bounties`, `mem stats`, and
   `mem eval` are read-only and always fine.
@@ -171,5 +171,7 @@ When a phase touches 40 or more pages, split the work by file, never by
 phase. Build disjoint lists (`\ls -1 *.md | grep -v '^skill-'`, then split
 into N files under /tmp), give each sub-agent one list, this skill's hard
 rules, the phase instructions, and a digest path `meta/<pass>-part<N>.md`.
-Sub-agents never touch files outside their list and never commit. The lead
-merges the digests, runs step 8, reviews the diff, and commits.
+Sub-agents never touch files outside their list and never commit. On Pi
+that child is a pi-subagents `delegate` (call `subagents_enable` first if
+`delegate` is not already available). On Cursor it is the Task tool, and on Claude Code the Agent tool. The
+lead merges the digests, runs step 8, reviews the diff, and commits.

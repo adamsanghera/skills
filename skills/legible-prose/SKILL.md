@@ -48,7 +48,8 @@ not need to. Write so they can act on the text without asking anyone.
    "Where the time goes", not "Latency modalities".
 9. **Respect the reader.** Do not define p95, RUM, or SSR. No "in other
    words", "note that", "importantly", or restating a claim in a second
-   form. Delete throat-clearing.
+   form. Delete throat-clearing. Delete filler adverbs ("very", "really",
+   "genuinely", "essentially", "simply"): they add heat, not information.
 10. **Plain typography, and no dash habit.** A dash splices two thoughts
     that a comma, a colon, parentheses, or a second sentence would join
     more honestly, and machine-written prose leans on it hard enough that
@@ -73,6 +74,9 @@ not need to. Write so they can act on the text without asking anyone.
       Say what it is now, with a date. History goes in the log.
     - Lists of three for rhythm ("faster, cheaper, and simpler"). Use the
       number of items there are. Cut the one that is padding.
+    - An appended tail after a comma ("lines per node, each a drill-down
+      link", "the mental model, not the lookup table"). Make it its own
+      sentence or delete it.
     - Nominalizations ("the degradation of the p95", "the implementation
       of caching", "the availability of the pool", "the majority of
       stalls"). Make the actor the subject and the action the verb: "the
@@ -186,7 +190,7 @@ name the change in prose and put URLs under a Sources line.
 
 ```bash
 # ${CLAUDE_SKILL_DIR} is this skill's directory (Claude Code fills it in;
-# in Cursor use ~/.cursor/skills/legible-prose)
+# in Cursor use ~/.cursor/skills/legible-prose, in Pi ~/.pi/agent/skills/legible-prose)
 # any text
 pbpaste | python3 ${CLAUDE_SKILL_DIR}/scripts/lint-prose.py
 python3 ${CLAUDE_SKILL_DIR}/scripts/lint-prose.py spec.md notes.md
