@@ -112,14 +112,14 @@ Toy-sized local data lies — use the most realistic dataset available.
 
 Wrap the pre-review checklist from `rules/spec-workflow.mdc` (at
 `../../rules/spec-workflow.mdc` from this skill's directory) in an HTML comment
-immediately after the title so mdview readers skip it; agents still read the
+immediately after the title so galley readers skip it; agents still read the
 raw file before opening PRs (see **Pre-review checklist in spec.md** below).
 
 ```markdown
 # {Feature Name}
 
 <!--
-Pre-review checklist (for agents; hidden in mdview):
+Pre-review checklist (for agents; hidden in galley):
 
 (paste checklist from spec-workflow.mdc — plain text, no blockquote prefixes)
 -->
@@ -304,7 +304,7 @@ Don't proceed with ambiguity - capture decisions in the spec.
 
 When writing `spec.md`, embed the full pre-review checklist from
 `rules/spec-workflow.mdc` (`../../rules/spec-workflow.mdc` from this skill's
-directory) in an HTML comment right after the `#` title. mdview
+directory) in an HTML comment right after the `#` title. galley
 and similar readers hide `<!-- … -->`; agents implementing the spec still see
 it in the file and must run that pass before requesting review.
 

@@ -20,7 +20,7 @@ Key files:
 - `.adam/{feat}/scratch.md` - Progress, speedbumps, learnings (updated frequently)
 
 Every spec.md embeds the checklist below in an **HTML comment** immediately
-after the `#` title (hidden in mdview; agents read the raw file). Keep the
+after the `#` title (hidden in galley; agents read the raw file). Keep the
 checklist verbatim so the pre-review pass is part of the plan from day one.
 
 ## Pre-review checklist (embed in every spec.md)
@@ -29,7 +29,7 @@ checklist verbatim so the pre-review pass is part of the plan from day one.
 # Feature name
 
 <!--
-Pre-review checklist (for agents; hidden in mdview):
+Pre-review checklist (for agents; hidden in galley):
 
 (paste the checklist body from this rule, without blockquote prefixes)
 -->

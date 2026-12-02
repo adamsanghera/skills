@@ -13,8 +13,8 @@ requests (`gh stack`).
 
 | Path | What it is |
 |---|---|
-| `rules/*.mdc` | Always-on Cursor rules (personality, coding style, spec workflow, work plans, workflow discipline, memory, mdview/diffview comments, agent-dash, skills index) |
-| `skills/` | Agent skills: planning (`create-spec`, `implement-spec`, `scaffold-docs`, `update-spec`), git (`stacked-prs`, `gh-comments`, `diffview-comments`), docs (`mdview-comments`, `legible-prose`), memory (`memory`, `mem-consolidate`), voice (`emulating-adam`) |
+| `rules/*.mdc` | Always-on Cursor rules (personality, coding style, spec workflow, work plans, workflow discipline, memory, agent-dash, skills index) |
+| `skills/` | Agent skills: planning (`create-spec`, `implement-spec`, `scaffold-docs`, `update-spec`), git (`stacked-prs`, `gh-comments`), docs (`legible-prose`, `atlas` (experimental)), memory (`memory`, `mem-consolidate`), voice (`emulating-adam`). Local diff and doc review is galley's `galley-comments` skill, which lives in the galley repo |
 | `pi/AGENTS.md` | Standing instructions Pi injects every session. Points at the shared rules and skips Cursor's dashboard protocol |
 | `CLAUDE.md` | Imports `AGENTS.md` so Claude Code sees the repo-editing guidance |
 | `claude/rules.md` | Claude Code entry point: `@`-imports the shared rules through `.md` symlinks in `claude/rules/` |
@@ -34,9 +34,8 @@ The installer symlinks:
   another repo already owns is left alone.
 - `~/.pi/agent/AGENTS.md` → `pi/AGENTS.md`
 - `~/.claude/skills/<name>` → `skills/<name>` (per skill, since that directory
-  also holds skills from other repos). Skipped: `memory`, `mem-consolidate`,
-  `diffview-comments` and `mdview-comments`, which Claude Code gets from the
-  mem and galley repos instead. A symlink another repo already owns is left
+  also holds skills from other repos). Skipped: `memory` and `mem-consolidate`,
+  which Claude Code gets from the mem repo instead. A symlink another repo already owns is left
   alone.
 - `~/.claude/CLAUDE.md` gets one line, `@<repo>/claude/rules.md`, appended
   if it's missing. That file explains which rules are left out for Claude

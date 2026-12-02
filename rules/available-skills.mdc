@@ -29,13 +29,9 @@ somewhere else.
   changes.
 - **gh-comments** - Query and respond to PR review comments via GitHub API.
   Includes Adam's commenting style guide.
-- **diffview-comments** - Local stack review in diffview: hand off a branch
-  stack, read line comments, keep PR descriptions in linked Markdown files.
 
 ### Docs & memory
 
-- **mdview-comments** - Read and answer comments Adam leaves on Markdown docs
-  in mdview (specs, plans, reference docs).
 - **memory** - Persistent corpus at `~/memories` via the `mem` CLI: prime,
   search, feedback, and save learnings across sessions.
 - **mem-consolidate** - Periodic audit pass over the memory corpus (split
@@ -43,13 +39,17 @@ somewhere else.
 - **legible-prose** - Write and mechanically lint cold-reader prose (specs,
   tickets, evidence docs). Includes `lint-prose.py` and optional Datadog
   notebook lint when API keys are set.
+- **atlas** (experimental) - Build and sync `docs/atlas/`, a wiki that
+  explains a codebase's data model, request flow, and topology with D2
+  diagrams and anchor-driven staleness checks.
 
 ### Voice
 
 - **emulating-adam** - Adam's writing voice for PR comments, docs, and
   messages. Use when drafting anything on Adam's behalf.
 
-Always-on rules (not skills): **memory**, **mdview-comments**,
-**diffview-comments**, and **agent-dash** — see `rules/*.mdc`.
+Always-on rules (not skills): **memory** and **agent-dash** — see
+`rules/*.mdc`. Local review of diffs and docs (galley) lives in the
+galley repo's `galley-comments` skill, not here.
 **agent-dash** is Cursor's session dashboard. Pi does not load it; Pi's
 standing file is `pi/AGENTS.md`.

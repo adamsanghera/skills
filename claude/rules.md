@@ -10,8 +10,6 @@ Left out on purpose:
 - `available-skills.mdc`: Claude Code lists installed skills itself.
 - `memory.mdc`: `~/.claude/CLAUDE.md` already carries the `mem` instructions,
   and the full guide is the `mem` skill.
-- `diffview-comments.mdc`, `mdview-comments.mdc`: replaced by the
-  `galley-comments` skill.
 - `agent-dash.mdc`: written for Cursor's CLI (AskQuestion, shell
   descriptions). Add it here once agent-dash reads Claude Code sessions.
 

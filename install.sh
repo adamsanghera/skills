@@ -10,10 +10,9 @@ CURSOR_DIR="$HOME/.cursor"
 PI_DIR="$HOME/.pi/agent"
 CLAUDE_SKILLS_DIR="$HOME/.claude/skills"
 
-# Skills Claude Code gets from their upstream repos instead of this one:
-# memory -> mem (mem repo), mem-consolidate (mem repo),
-# diffview-comments / mdview-comments -> galley-comments (diff-viewer repo).
-CLAUDE_SKIP="memory mem-consolidate diffview-comments mdview-comments"
+# Skills Claude Code gets from the mem repo instead of this one:
+# memory -> mem, and mem-consolidate.
+CLAUDE_SKIP="memory mem-consolidate"
 
 # Move an existing real file/dir out of the way; leave symlinks to be replaced.
 backup_if_real() {
@@ -33,6 +32,24 @@ link() {
     ln -s "$target" "$linkpath"
     echo "  ✓ $linkpath -> $target"
 }
+
+# Remove links into this repo whose target was deleted (a skill or rule
+# that left the repo). Links owned by other repos are never touched.
+prune_dangling() {
+    local dir="$1" path
+    [ -d "$dir" ] || return 0
+    for path in "$dir"/*; do
+        [ -L "$path" ] && [ ! -e "$path" ] || continue
+        case "$(readlink "$path")" in
+            "$REPO_DIR"/*) rm "$path"; echo "  ✗ removed dangling $path" ;;
+        esac
+    done
+}
+
+echo "Pruning links to files this repo no longer has..."
+for d in "$CURSOR_DIR/rules" "$PI_DIR/skills" "$CLAUDE_SKILLS_DIR"; do
+    prune_dangling "$d"
+done
 
 mkdir -p "$CURSOR_DIR/rules"
 

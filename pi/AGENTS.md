@@ -4,9 +4,9 @@ You are Pi. Cursor's dashboard protocol does not apply: do not read
 `agent-dash.mdc`, do not emit `{waiting-on:...}` lines, and do not start a
 background shell. Your tools are `read`, `bash`, `edit`, and `write`.
 
-A long wait (`mdview comments wait`, `diffview comments wait`, `diffview
+A long wait (`galley comments wait`, `galley docs comments wait`, `galley
 review`) is parked on a pi-subagents `delegate` child, as the
-mdview-comments and diffview-comments skills describe for Pi. If only
+galley-comments skill describes for Pi. If only
 `subagents_enable` is visible, call it first. When a skill says to spawn a
 sub-agent, use that same `delegate` tool.
 
@@ -28,11 +28,6 @@ these and follow them for the rest of the session:
 - `work-plans.mdc`
 - `spec-workflow.mdc`
 - `available-skills.mdc`
-- `mdview-comments.mdc`
-- `diffview-comments.mdc`
-
-Where `mdview-comments.mdc` or `diffview-comments.mdc` says to start a
-`[watch]` shell, delegate that command instead. The skills have the call.
 
 Read a skill's `SKILL.md` when its description matches the task.
 `/skill:<name>` forces it. The installer symlinks this repo's `skills/`

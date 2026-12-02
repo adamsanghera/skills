@@ -296,6 +296,9 @@ spawn sub-agents to parallelize. Each sub-agent gets:
 File ownership boundaries are critical. Sub-agents that share files
 will clobber each other.
 
+On Claude Code, pass `model: sonnet` to the Agent tool for topic, fold,
+review and copy-write sub-agents. The lead stays on the session's model.
+
 After parallel topic sub-agents finish a series, spawn one **fold**
 sub-agent that owns every doc in the series and merges cross-doc routing
 notes (the lead should not edit those files in parallel). When a series
@@ -350,17 +353,14 @@ is to make them.
    owning one class of change across the whole tree produces more
    coherent edits.
 
-### Phase 4: Publish
+### Phase 4: Hand off for review
 
-1. **Notion sync** (if the user wants):
-   - Create a top-level page named after the project
-   - Create section pages matching the directory structure
-   - Create leaf pages for each doc, using the `# heading` as title
-   - Page content = full markdown body minus the first heading
-   - Use sub-agents for parallel creation, batched by section
-   - Batch 2-3 pages per Notion create call (content size limits)
-
-2. **Update `scratch.md`** with Notion page URLs.
+1. **Serve the tree in galley**: `galley docs docs/{project}`, and give
+   the user the URL it prints.
+2. **Watch for comments** with `galley docs comments wait docs/{project}`,
+   then answer them with `/galley-comments`.
+3. **Update `scratch.md`** with the review state: what is waiting on the
+   user, and which threads are resolved.
 
 ## Resumption
 
