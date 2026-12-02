@@ -173,5 +173,6 @@ into N files under /tmp), give each sub-agent one list, this skill's hard
 rules, the phase instructions, and a digest path `meta/<pass>-part<N>.md`.
 Sub-agents never touch files outside their list and never commit. On Pi
 that child is a pi-subagents `delegate` (call `subagents_enable` first if
-`delegate` is not already available). On Cursor it is the Task tool, and on Claude Code the Agent tool. The
+`delegate` is not already available). On Cursor it is the Task tool, and on
+Claude Code the Agent tool with `model: sonnet`. The
 lead merges the digests, runs step 8, reviews the diff, and commits.
