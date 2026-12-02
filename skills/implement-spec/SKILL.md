@@ -158,25 +158,15 @@ the full workflow. In short:
 
 ### 4a. PR Descriptions (MANDATORY)
 
-**Never use Bash heredocs for PR bodies** - shell escaping breaks markdown
-tables, code blocks, etc. Instead:
+Follow the PR description template in the `stacked-prs` skill
+(`../stacked-prs/SKILL.md`, section "PR descriptions"). It applies to
+standalone PRs too: write for a reader with almost no context, and include
+Background, The problem, What changes, Testing, and "How to reason about the
+safety of merging this change".
 
-1. Use the `Write` tool to create `/tmp/pr-body-{branch-or-number}.md`
-2. Pass it via `--body-file` on `gh pr create` / `gh pr edit`
-
-Write every description for a reader with almost no context: someone who knows the tools but not this project. Explain the code or system the PR touches before the change, show the current code and the new code, use real output or numbers, and avoid project-internal terms (or define them).
-
-PR descriptions must include:
-- **Context**: What is the bigger goal this PR serves? (esp. if part of a
-  multi-PR sequence)
-- **What?** (optional for small changes): Super terse, focus on what not why
-- **Why?**: What prompted the change? Why this solution?
-- **How to reason about the safety of merging this change**: what can go
-  wrong when this merges (and deploys, if merge deploys), how bad it would be,
-  and why it won't happen or how it's contained: the evidence (tests, plan or
-  diff comparisons, dry runs), the blast radius, anything that must happen at
-  merge time, and how to roll back. Write it for a reviewer deciding whether to
-  click merge. A docs-only or test-only PR can say so in one line.
+**Never use Bash heredocs for PR bodies** - shell escaping breaks markdown.
+Write the body to `/tmp/pr-body-{branch-or-number}.md` with the `Write` tool
+and pass it via `--body-file` on `gh pr create` / `gh pr edit`.
 
 ### 4b. Validation Gate (at testable milestones)
 

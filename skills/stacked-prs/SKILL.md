@@ -101,18 +101,65 @@ breaks markdown). Instead:
 1. Use the `Write` tool to create `/tmp/pr-body-<branch-or-number>.md`
 2. Apply it: `gh pr edit <number> --body-file /tmp/pr-body-<...>.md`
 
-Write every description for a reader with almost no context: someone who knows the tools but not this project. Explain the code or system the PR touches before the change, show the current code and the new code, use real output or numbers, and avoid project-internal terms (or define them).
+This template applies to every PR, stacked or not.
 
-Include:
-- **Stack Context**: What is the bigger goal of this stack?
-- **What?** (optional for small changes): Super terse, focus on what not why
-- **Why?**: What prompted the change? Why this solution? How does it fit into the stack?
-- **How to reason about the safety of merging this change**: what can go
-  wrong when this merges (and deploys, if merge deploys), how bad it would be,
-  and why it won't happen or how it's contained: the evidence (tests, plan or
-  diff comparisons, dry runs), the blast radius, anything that must happen at
-  merge time, and how to roll back. Write it for a reviewer deciding whether to
-  click merge. A docs-only or test-only PR can say so in one line.
+**Write for a reader with almost no context**: an engineer who knows the
+tools (git, terraform, the language) but nothing about this project, this
+stack, or the conversation that produced it. If they'd have to ask "what is
+X?" or "why does that matter?", the description isn't done.
+
+**Title**: say what the change does for someone, not which internal step it
+is. "Make every AWS folder refuse to run against the wrong account", not
+"account guards" or "phase 1 PR 2".
+
+```markdown
+## Background
+
+What the code or system this PR touches is and does, in one or two short
+paragraphs, before saying anything about the change. Name the files. Give one
+concrete example (a real call, a real config value, a real resource name).
+If the PR is part of a larger effort, say what that effort is in a sentence
+here, in plain words.
+
+## The problem
+
+What is wrong or missing today, and when it bites. Show the current code
+when the change is to code. Use real numbers ("12 of 27 folders", "the plan
+lists 4,800 resources") rather than adjectives.
+
+## What changes   (or "The fix")
+
+The change, with the new code next to the old where it helps. One bullet per
+distinct change. Explain any non-obvious term the first time it appears.
+
+## Testing
+
+What was run and what it showed: commands, real output, a small results
+table. Say what was NOT tested and why.
+
+## How to reason about the safety of merging this change
+
+For a reviewer deciding whether to click merge:
+- What happens on merge (does merging deploy anything?)
+- What could go wrong, how bad it would be, and why it won't happen or how
+  it's contained: the evidence (tests, plan or diff comparisons, dry runs)
+  and the blast radius.
+- What people will notice (changed behavior for engineers, new errors).
+- Anything that must happen at merge time, step by step.
+- How to roll back.
+A docs-only or test-only PR can cover this in one line.
+```
+
+Avoid:
+- **Project-internal vocabulary** without a definition: phase numbers, layer
+  numbers, codenames, words coined in a spec ("baseline", "zero-diff",
+  "layer 3"). Say what the thing is.
+- **Leading with process** ("this PR is part of phase 2 of…"). Lead with the
+  system and the problem; mention the larger effort once, in Background.
+- **Conclusions without evidence** ("this is safe"). Show what was checked.
+- **Bare PR numbers as explanations** ("see #788"). Say what #788 did.
+
+Run the text through the `legible-prose` linter if it's available.
 
 ## Changing a Lower Layer
 
