@@ -105,6 +105,12 @@ Include:
 - **Stack Context**: What is the bigger goal of this stack?
 - **What?** (optional for small changes): Super terse, focus on what not why
 - **Why?**: What prompted the change? Why this solution? How does it fit into the stack?
+- **How to reason about the safety of merging this change**: what can go
+  wrong when this merges (and deploys, if merge deploys), how bad it would be,
+  and why it won't happen or how it's contained: the evidence (tests, plan or
+  diff comparisons, dry runs), the blast radius, anything that must happen at
+  merge time, and how to roll back. Write it for a reviewer deciding whether to
+  click merge. A docs-only or test-only PR can say so in one line.
 
 ## Changing a Lower Layer
 

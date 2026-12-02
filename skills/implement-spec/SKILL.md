@@ -169,6 +169,12 @@ PR descriptions must include:
   multi-PR sequence)
 - **What?** (optional for small changes): Super terse, focus on what not why
 - **Why?**: What prompted the change? Why this solution?
+- **How to reason about the safety of merging this change**: what can go
+  wrong when this merges (and deploys, if merge deploys), how bad it would be,
+  and why it won't happen or how it's contained: the evidence (tests, plan or
+  diff comparisons, dry runs), the blast radius, anything that must happen at
+  merge time, and how to roll back. Write it for a reviewer deciding whether to
+  click merge. A docs-only or test-only PR can say so in one line.
 
 ### 4b. Validation Gate (at testable milestones)
 
