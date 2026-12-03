@@ -101,7 +101,10 @@ breaks markdown). Instead:
 1. Use the `Write` tool to create `/tmp/pr-body-<branch-or-number>.md`
 2. Apply it: `gh pr edit <number> --body-file /tmp/pr-body-<...>.md`
 
-This template applies to every PR, stacked or not.
+This template applies to every PR, stacked or not, unless the repo has its
+own PR template or the project's instructions (CLAUDE.md, AGENTS.md) set a
+format. Those win: follow their sections and order, and put this template's
+content wherever they leave room for it.
 
 **Write for a reader with almost no context**: an engineer who knows the
 tools (git, terraform, the language) but nothing about this project, this
