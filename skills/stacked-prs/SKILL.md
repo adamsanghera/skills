@@ -177,6 +177,33 @@ gh stack push                                # force-with-lease push all branche
 On rebase conflicts: resolve, `git add`, then `gh stack rebase --continue`
 (or `--abort` to back out cleanly).
 
+## Dropping a Layer Without `gh stack modify`
+
+`gh stack modify` needs an interactive terminal, which agents don't have. To
+drop a middle layer (a PR made moot, say) by hand:
+
+```bash
+# 1. Back up every branch head and the stack's metadata
+for b in $(git for-each-ref --format='%(refname:short)' refs/heads/<prefix>/); do
+  git update-ref "refs/backup/before-drop/$b" "$b"; done
+cp .git/gh-stack /somewhere/outside/the/repo/gh-stack.json
+# 2. Delete the layer's entry from .git/gh-stack (JSON: stacks[].branches[])
+# 3. Rebase
+gh stack rebase
+```
+
+Removing the entry is not enough to drop the commit: the rebase still replays
+the dropped layer's commit onto the branch above it. When it stops on that
+commit (check `.git/rebase-merge/message`), skip it, then carry on:
+
+```bash
+GIT_EDITOR=true git rebase --skip
+gh stack rebase --continue
+```
+
+Then check each layer's diff against its parent, and delete the dropped
+branch locally (and its PR, if it had one).
+
 ## After a PR Merges
 
 ```bash
@@ -205,7 +232,9 @@ layer above it.
 | Problem | Solution |
 |---------|----------|
 | Stack and GitHub disagree after manual git surgery | `gh stack sync`; if it reports divergence, delete the stack object on GitHub and re-run `gh stack submit` (PRs and branches are untouched) |
-| Need to restructure (reorder/drop/combine/insert) | `gh stack modify`, then `gh stack submit` |
+| Need to restructure (reorder/drop/combine/insert) | `gh stack modify`, then `gh stack submit`; without a terminal, see "Dropping a Layer Without `gh stack modify`" |
+| `gh stack rebase` refuses to start, or a checkout stops, over files that one layer tracks and another ignores or leaves untracked (build output, `__pycache__`) | move them outside the repo, rebase, then move them back |
+| `gh stack rebase` also moved the stack onto a newer trunk | expected: it fetches and rebases onto the latest trunk, so re-run any checks that depend on trunk |
 | Manage branches with another tool but want linked PRs | `gh stack link <branches or PR numbers>` (bottom-up order) |
 | Conflicts mid-rebase | resolve, `git add`, `gh stack rebase --continue` |
 | Want a plain PR chain without stack features | fall back to `gh pr create --base <parent-branch>` per PR |
