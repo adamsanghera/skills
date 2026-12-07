@@ -249,6 +249,7 @@ layer above it.
 | Need to restructure (reorder/drop/combine/insert) | `gh stack modify`, then `gh stack submit`; without a terminal, see "Dropping a Layer Without `gh stack modify`" |
 | `gh stack rebase` refuses to start, or a checkout stops, over files that one layer tracks and another ignores or leaves untracked (build output, `__pycache__`) | move them outside the repo, rebase, then move them back |
 | `gh stack rebase` also moved the stack onto a newer trunk | expected: it fetches and rebases onto the latest trunk, so re-run any checks that depend on trunk |
+| After merges, `gh stack rebase` replays a merged branch, or `submit` would open a duplicate PR | that branch's PR was opened with plain `gh pr create`, so `.git/gh-stack` has no `pullRequest` record for it. Back up `.git/gh-stack`, then give the entry `{number, id, url, merged: true, mergedHead}` (id and url from `gh pr view <n> --json id,url`; `mergedHead` is the commit the next branch's recorded `base` points at) |
 | Manage branches with another tool but want linked PRs | `gh stack link <branches or PR numbers>` (bottom-up order) |
 | Conflicts mid-rebase | resolve, `git add`, `gh stack rebase --continue` |
 | Want a plain PR chain without stack features | fall back to `gh pr create --base <parent-branch>` per PR |
