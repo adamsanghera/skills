@@ -228,6 +228,12 @@ Merging is human-gated — never merge without the user asking. When they do,
 merge bottom-up with `gh stack merge` (respects branch protection; no
 bypass), then `gh stack sync` to rebase the survivors.
 
+To merge only the lower part of a stack (e.g. a one-time step must happen
+between two merges), use `gh stack merge <pr> --squash --yes`: it merges up to
+and including `<pr>` and leaves the PRs above it open. Plain `gh pr merge` on a
+PR in a GitHub stack is refused ("must be merged using the asynchronous merge
+REST API").
+
 ## Validation Before Each Layer
 
 Before every `gh stack add` (it creates a commit), run the project's real
