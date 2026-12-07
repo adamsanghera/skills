@@ -13,7 +13,9 @@ the structural fields extract_tool_calls and find_transcript rely on
 - the provider tag in ids (toolu_bdrk_... becomes toolu_...).
 
 --keep-tools keeps tool inputs and results too, for a recording made in a
-scratch repo of invented files. Paths under --root, in either spelling,
+scratch repo of invented files, but only on user and assistant lines:
+other line types (api-request-blob) hold copies that carry harness text,
+such as the names of MCP servers that failed to connect. Paths under --root, in either spelling,
 and Claude Code's per-user temp folder are rewritten.
 
     scrub-transcript.py <in.jsonl> <out.jsonl> [--keep-tools --root <dir>]
@@ -75,7 +77,9 @@ def main():
     args = ap.parse_args()
     out = []
     for line in open(args.src, encoding="utf-8"):
-        text = json.dumps(scrub(json.loads(line), args.keep_tools))
+        entry = json.loads(line)
+        keep_tools = args.keep_tools and entry.get("type") in ("user", "assistant")
+        text = json.dumps(scrub(entry, keep_tools))
         text = PROVIDER_TAG.sub(r"\1_", text)
         if args.root:
             # macOS reports /tmp as /private/tmp in some fields, and Claude

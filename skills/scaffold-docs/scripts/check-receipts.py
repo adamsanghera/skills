@@ -12,10 +12,11 @@ resolved:
 
 Each evidence item names a source and quotes what it returned:
 
-  file     some call read or searched a path containing every segment
+  file     a Read or Grep call, or a marked Bash call, whose input
+           contains every segment of the path
   url      fetch-source.py saved it to a file; the quote must come from a
            call that read or searched that file
-  command  some Bash call contains every 4+ character token of it
+  command  a Bash call that is exactly EVIDENCE_PREFIX + the command
   quote    required; appears verbatim (same case, same whitespace) in
            the result of a call that matched the item's source
   hits     instead of a quote, for a command that found nothing: 0, and
@@ -27,7 +28,11 @@ Quotes are for the checker, not a person, so copy the text exactly as
 the file holds it. Read's line-number prefixes are the one thing removed
 before matching; they are Read's, not the file's.
 
-Calls that write (Edit, Write, a Bash heredoc) never count. Agents copy
+Bash calls count only when marked: the agent starts any command it will
+cite with "EVIDENCE=1 ". The assignment does nothing at runtime; it lets
+the checker match commands exactly and ignore every unmarked Bash call,
+such as a script that writes notes. Calls that write (Edit, Write, a
+Bash heredoc into a file) never count, marked or not. Agents copy
 their evidence into notes, so counting writes would let a receipt verify
 itself. A receipt with no evidence fails: there is nothing to check.
 
@@ -58,7 +63,8 @@ READ_LINE_NUMBER = re.compile(r"^\s*\d+\t", re.M)
 HARNESS_NOISE = re.compile(r"<system-reminder>.*?</system-reminder>|\(Bash completed with no output\)", re.S)
 HEREDOC = re.compile(r"<<-?\s*['\"]?\w+")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*[^\s&>]|\btee\b")
-COMMAND_TOKEN = re.compile(r"[\w.=-]{4,}")
+EVIDENCE_PREFIX = "EVIDENCE=1 "
+FILE_TOOLS = {"Read", "Grep"}
 # fetch-source.py prints this; change both together.
 SAVED_LINE = re.compile(r"^saved (\S+) to (\S+)", re.M)
 KINDS = {"file", "url", "command"}
@@ -137,13 +143,31 @@ def find_transcript(session: str, agent: str | None) -> Path:
 # Agents write receipts to these rules. If you change how anything matches,
 # update "How the checker matches" in ../SKILL.md to say the same.
 
+def evidence_command(call: dict) -> str | None:
+    """The command a marked Bash call ran, without its marker, or None."""
+    if call["name"] != "Bash":
+        return None
+    command = call["input"].get("command", "").strip()
+    return command[len(EVIDENCE_PREFIX):].strip() if command.startswith(EVIDENCE_PREFIX) else None
+
+
+def names_path(call: dict, source: str) -> bool:
+    """A Read or Grep call, or a marked Bash call, mentions every segment
+    of the path `source`."""
+    if call["name"] in FILE_TOOLS:
+        haystack = json.dumps(call["input"])
+    else:
+        haystack = evidence_command(call)
+        if haystack is None:
+            return False
+    haystack = haystack.lower()
+    return all(seg.lower() in haystack for seg in re.split(r"[\s/]+", source) if seg)
+
+
 def matches_source(item: dict, call: dict) -> bool:
-    kind, source = item["kind"], item["source"]
-    if kind == "file":
-        haystack = json.dumps(call["input"]).lower()
-        return all(seg.lower() in haystack for seg in re.split(r"[\s/]+", source) if seg)
-    tokens = COMMAND_TOKEN.findall(source)
-    return call["name"] == "Bash" and all(t in call["input"].get("command", "") for t in tokens)
+    if item["kind"] == "file":
+        return names_path(call, item["source"])
+    return evidence_command(call) == item["source"].strip()
 
 
 def result_text(call: dict) -> str:
@@ -171,10 +195,8 @@ def fetched_by_webfetch(url: str, calls: list[dict]) -> bool:
 
 
 def readers_of(paths: list[str], calls: list[dict]) -> list[dict]:
-    """Calls, other than the fetch itself, whose input names a saved copy."""
-    names = {Path(p).name for p in paths}
-    return [c for c in calls if any(n in json.dumps(c["input"]) for n in names)
-            and "fetch-source" not in c["input"].get("command", "")]
+    """Read, Grep and marked Bash calls that name a saved copy."""
+    return [c for c in calls if any(names_path(c, p) for p in paths)]
 
 
 def check_item(item: dict, calls: list[dict], require_quotes: bool = True) -> tuple[str, str]:

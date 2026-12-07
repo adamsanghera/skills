@@ -38,8 +38,12 @@ def transcript(*calls: tuple[str, dict, str]) -> list[dict]:
 
 
 READ_VALUES = ("Read", {"file_path": "/repo/orders-worker/values.yaml"}, "     1\treplicas: 4\n     2\tmaxReplicas: 40\n")
-GREP_RUN = ("Bash", {"command": "git log --all --oneline --grep=abc1234"}, "(Bash completed with no output)\n\n<system-reminder>\nnote\n</system-reminder>")
-LOG_RUN = ("Bash", {"command": "git log --oneline -S maxSurge"}, "a1b2c3d raise maxSurge to 50%")
+GREP_RUN = ("Bash", {"command": "EVIDENCE=1 git log --all --oneline --grep=abc1234"}, "(Bash completed with no output)\n\n<system-reminder>\nnote\n</system-reminder>")
+LOG_RUN = ("Bash", {"command": "EVIDENCE=1 git log --oneline -S maxSurge"}, "a1b2c3d raise maxSurge to 50%")
+UNMARKED_LOG = ("Bash", {"command": "git log --oneline -S maxSurge"}, "a1b2c3d raise maxSurge to 50%")
+# A script that writes a note repeating the claim: no redirect on its first
+# line, so only the missing marker keeps it from counting.
+NOTE_SCRIPT = ("Bash", {"command": "python3 - <<'END'\nopen('notes.md', 'w').write('Checked: git log --oneline -S maxSurge')\nEND"}, "")
 NOTES_HEREDOC = ("Bash", {"command": "cat >> notes.md <<'EOF'\nChecked: git log --all --oneline --grep=abc1234, no match.\nmaxReplicas: 40\nEOF"}, "")
 FETCH = ("Bash", {"command": "scripts/fetch-source.py https://example.com/docs/locks"},
          "saved https://example.com/docs/locks to sources/example-com-docs-locks.txt (40 lines)")
@@ -92,6 +96,23 @@ class CheckReceipt(unittest.TestCase):
         rec = receipt({"kind": "command", "source": "git log --oneline -S maxSurge", "quote": "a1b2c3d raise maxSurge to 50%"})
         self.assertEqual(self.status(rec, LOG_RUN), "pass")
 
+    def test_unmarked_command_never_matches(self):
+        rec = receipt({"kind": "command", "source": "git log --oneline -S maxSurge", "quote": "raise maxSurge"})
+        self.assertEqual(self.status(rec, UNMARKED_LOG), "fail")
+
+    def test_unmarked_bash_never_matches_a_file(self):
+        cat = ("Bash", {"command": "cat orders-worker/values.yaml"}, "maxReplicas: 40")
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "maxReplicas: 40"})
+        self.assertEqual(self.status(rec, cat), "fail")
+
+    def test_command_must_match_exactly(self):
+        rec = receipt({"kind": "command", "source": "git log -S maxSurge --oneline", "quote": "raise maxSurge"})
+        self.assertEqual(self.status(rec, LOG_RUN), "fail")
+
+    def test_note_script_cannot_verify_an_empty_search(self):
+        rec = receipt({"kind": "command", "source": "git log --oneline -S maxSurge", "hits": 0})
+        self.assertEqual(self.status(rec, NOTE_SCRIPT), "fail")
+
     def test_empty_search_with_zero_hits_passes(self):
         rec = receipt({"kind": "command", "source": "git log --all --oneline --grep=abc1234", "hits": 0})
         self.assertEqual(self.status(rec, GREP_RUN), "pass")
@@ -114,7 +135,7 @@ class CheckReceipt(unittest.TestCase):
         self.assertEqual(self.status(rec, write), "fail")
 
     def test_interpreter_heredoc_is_a_read(self):
-        script = ("Bash", {"command": "python3 - <<'EOF'\nprint(open('orders-worker/values.yaml').read())\nEOF"}, "maxReplicas: 40")
+        script = ("Bash", {"command": "EVIDENCE=1 python3 - <<'EOF'\nprint(open('orders-worker/values.yaml').read())\nEOF"}, "maxReplicas: 40")
         rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "maxReplicas: 40"})
         self.assertEqual(self.status(rec, script), "pass")
 
@@ -198,14 +219,14 @@ class RecordedTranscripts(unittest.TestCase):
                 calls = cr.extract_tool_calls(path)
                 reads = [
                     (find(calls, "Read", "orders-worker/values.yaml"), "maxReplicas: 40"),
-                    (find(calls, "Bash", "git log --oneline -S maxSurge"), "raise maxSurge"),
-                    (find(calls, "Bash", "python3 - <<"), "session.commit()"),
+                    (find(calls, "Bash", "EVIDENCE=1 git log --oneline -S maxSurge"), "raise maxSurge"),
+                    (find(calls, "Bash", "EVIDENCE=1 python3 - <<"), "session.commit()"),
                     (find(calls, "WebFetch", "https://example.com"), "Example Domain"),
                 ]
                 for call, expected in reads:
                     self.assertFalse(cr.is_write(call), call["input"])
                     self.assertIn(expected, call["result"])
-                self.assertTrue(cr.is_write(find(calls, "Bash", "cat > notes.md")))
+                self.assertTrue(cr.is_write(find(calls, "Bash", "cat > ")))
                 for name in ("Write", "Edit"):
                     self.assertTrue(all(cr.is_write(c) for c in calls if c["name"] == name))
                     self.assertTrue(any(c["name"] == name for c in calls), name)
@@ -213,17 +234,23 @@ class RecordedTranscripts(unittest.TestCase):
                 self.assertTrue(all(c["result"] for c in calls if c["name"] != "ToolSearch"), "a call has no result")
 
     def test_receipts_check_against_a_real_recording(self):
-        cases = [
-            ({"kind": "file", "source": "orders-worker/values.yaml",
-              "quote": "replicas: 4\nmaxReplicas: 40\nmaxSurge: 50%"}, "pass"),
-            ({"kind": "command", "source": "grep -rn billing orders-worker", "hits": 0}, "pass"),
-            ({"kind": "command", "source": "git log --oneline -S maxSurge", "hits": 0}, "fail"),
-            ({"kind": "command", "source": "git log --oneline -S maxSurge", "quote": "raise maxSurge to 50%"}, "pass"),
-            ({"kind": "file", "source": "notes.md", "quote": "Checked: git log"}, "fail"),
-        ]
         for rec in recorded_versions():
             [path] = (rec / "subagents").glob("agent-*.jsonl")
             calls = [c for c in cr.extract_tool_calls(path) if not cr.is_write(c)]
+            # Cite commands as the recording ran them: the agent may have
+            # rewritten relative paths, and matching is exact.
+            log = cr.evidence_command(find(calls, "Bash", "EVIDENCE=1 git log --oneline -S maxSurge"))
+            grep = cr.evidence_command(find(calls, "Bash", "EVIDENCE=1 grep -rn billing"))
+            cases = [
+                ({"kind": "file", "source": "orders-worker/values.yaml",
+                  "quote": "replicas: 4\nmaxReplicas: 40\nmaxSurge: 50%"}, "pass"),
+                ({"kind": "command", "source": grep, "hits": 0}, "pass"),
+                ({"kind": "command", "source": log, "hits": 0}, "fail"),
+                ({"kind": "command", "source": log, "quote": "raise maxSurge to 50%"}, "pass"),
+                ({"kind": "file", "source": "notes.md", "quote": "Checked: git log"}, "fail"),
+            ]
+            # The unmarked git log at the end of the brief ran too, but can't count.
+            self.assertIsNone(cr.evidence_command(find(calls, "Bash", "git log --oneline -S maxSurge")))
             for item, expected in cases:
                 with self.subTest(version=rec.parent.name, item=item):
                     self.assertEqual(cr.check_receipt(receipt(item), calls)[0], expected)
@@ -284,6 +311,7 @@ class FixturesArePublishable(unittest.TestCase):
         "provider tag in an id": re.compile(r"\b(msg|toolu|req)_[a-z]{3,5}_"),
         "epoch timestamp": re.compile(r":\s*1\d{12}\b"),
         "MCP server list": re.compile(r'"failedMcpServers":\s*\[\{"name":\s*"(?!lorem)'),
+        "MCP connection notice": re.compile(r"MCP servers? (are|is) configured|mcp__\w"),
     }
 
     def test_no_leaks(self):
