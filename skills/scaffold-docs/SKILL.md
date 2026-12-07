@@ -287,19 +287,28 @@ The core loop within a series:
    questions. Add them to the investigation queue.
 5. **Update `scratch.md`** with session progress.
 6. **Before calling a doc done, ask where a picture would help** (see
-   Visual guides below), and draw it if one would.
+   Visual guides below). When in doubt, draw it.
 
-**Visual guides.** Some findings are shapes: a request's path across
-services, a state machine, an incident timeline, a before/after layout,
-which tables point at which. Prose makes the reader build that picture
-in their head. When a reader would reach for a whiteboard, draw it as a
-hand-written SVG:
+**Visual guides.** As a rule of thumb, draw a figure when a doc holds
+any of:
+
+- hierarchical or compartmentalized information (layers, ownership,
+  what contains what),
+- many nouns with dense relationships between them (services, tables,
+  teams, and who calls or points at whom),
+- information that varies over time (timelines, state changes, rollouts).
+
+The rule exists to force the question, not to answer it. Err toward
+drawing: a review pass can trim a figure that doesn't earn its place,
+but nobody adds the one that was never drawn. Prefer an SVG drawing to a
+table, too. Draw it as a hand-written SVG:
 
 - Save it as `figures/{doc-stem}-{what}.svg` and embed it with
   `![what to notice](figures/{doc-stem}-{what}.svg)`. SVG is text, so it
   diffs, and it renders in galley's docs view and on GitHub.
-- One idea per figure. The prose still states the finding; the figure
-  shows its shape, and the alt text says what to notice.
+- One idea per figure. Let the figure carry what it shows, and don't
+  re-describe it in prose: the text around it says what to notice and
+  what it means, and the alt text says the same in one line.
 - Labels are `<text>` elements, not paths, so they stay searchable and
   editable. Use a `viewBox` with no fixed size, a system font, a white
   background rect so it reads in dark mode, and two or three colors.
@@ -309,8 +318,6 @@ hand-written SVG:
   figures/x.svg` writes a PNG you can open with the Read tool. Fix
   overlapping text, clipped labels, and arrows that point at nothing.
 - For charts of real numbers, follow the `dataviz` skill instead.
-
-Don't draw what a short list already says.
 
 **Sub-agents**: When the investigation queue has 3+ independent threads,
 spawn sub-agents to parallelize. Each sub-agent gets:
@@ -366,7 +373,8 @@ is to make them.
    per doc with: verdict (sound / minor-issues / needs-revision),
    2-3 sentence summary, validated claims, uncited statistics,
    clarity issues, cross-reference issues, and visuals: a figure that's
-   missing where the prose describes a shape, or one that misleads. If a subagent will return a
+   missing where the doc holds hierarchy, dense relationships, or change
+   over time; one that misleads; and one that adds nothing, to trim. If a subagent will return a
    list the lead must act on later (appendix rows, cross-doc fixes),
    tell it to append the same list to `scratch.md` under a dated
    heading — subagent final reports are not kept in agent transcripts
@@ -407,5 +415,5 @@ If context is lost between sessions:
 3. **Interconnected**: docs cross-reference each other; the tree has a
    navigable narrative arc.
 4. **Resumable**: `scratch.md` lets a fresh agent continue seamlessly.
-5. **Shown, where shape matters**: flows, states, and timelines get a
-   figure, not just a paragraph.
+5. **Shown, not only told**: hierarchy, dense relationships, and change
+   over time get a figure, not a paragraph or a table.

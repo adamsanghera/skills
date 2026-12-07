@@ -9,8 +9,8 @@
 ## {Evidence / Analysis / Inventory / ...}
 
 {The actual findings. This is the bulk of the doc. Structure varies by
-topic — might be a table, a categorized list, prose analysis, code
-examples, or a mix.
+topic — might be a figure (see the skill's Visual guides; prefer one
+to a table), a categorized list, prose analysis, code examples, or a mix.
 
 Cite sources inline: `(source: [description](link-or-appendix))`
 Link to related docs in the tree for navigability.
