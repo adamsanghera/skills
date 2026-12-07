@@ -61,11 +61,20 @@ def _text(content) -> str:
     return ""
 
 
-def read_calls(path: Path) -> list[dict]:
-    """Every tool call in a Claude Code transcript, each with its result."""
+def extract_tool_calls(path: Path) -> list[dict]:
+    """Every tool call in a Claude Code transcript, each with its result.
+
+    Only user and assistant lines count: other line types (such as
+    api-request-blob) can carry a different copy of the same tool result.
+    """
     calls, results = [], {}
-    for line in open(path, encoding="utf-8"):
-        content = (json.loads(line).get("message") or {}).get("content")
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    for line in lines:
+        entry = json.loads(line)
+        if entry.get("type") not in ("user", "assistant"):
+            continue
+        content = (entry.get("message") or {}).get("content")
         if not isinstance(content, list):
             continue
         for b in content:
@@ -169,7 +178,9 @@ def validate(receipt: dict, lineno: int) -> None:
 
 def load_receipts(path: Path) -> list[dict]:
     receipts = []
-    for lineno, line in enumerate(open(path, encoding="utf-8"), 1):
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    for lineno, line in enumerate(lines, 1):
         if line.strip():
             receipt = json.loads(line)
             validate(receipt, lineno)
@@ -215,7 +226,7 @@ def main() -> int:
         print(f"check-receipts: {args.receipts}: {e}", file=sys.stderr)
         return 2
 
-    calls = [c for c in read_calls(transcript) if not is_write(c)]
+    calls = [c for c in extract_tool_calls(transcript) if not is_write(c)]
     results = [(r, *check_receipt(r, calls)) for r in receipts]
     if args.json:
         print(json.dumps([{**r, "status": s, "reasons": why} for r, s, why in results]))
