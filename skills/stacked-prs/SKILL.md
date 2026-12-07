@@ -25,6 +25,14 @@ gh extension install github/gh-stack   # one-time setup
 Caveats: preview feature, subject to change. All branches must be in the
 same repository (no cross-fork stacks).
 
+**Adam's personal repos (github.com/adamsanghera/\*) get no PRs.** Stack
+the branches locally with `gh stack init` so Adam can review each layer in
+galley, but never `gh stack submit`. When Adam says "lgtm" or "push",
+fast-forward the default branch to the work (`git merge --ff-only`) and push
+it. Default branches differ: bash_profile uses `master`; galley, peanut, mem
+and skills use `main`. Work repos (withtandem) still get PRs; ask before
+pushing to their default branch.
+
 ## What Makes a Good PR?
 
 In roughly descending order of importance:
