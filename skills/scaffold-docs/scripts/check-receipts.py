@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Check verification receipts against the transcript of the agent that
+wrote them. No model calls. See ../SKILL.md, "Receipts".
+
+A receipt is one JSON line per claim the agent verified or marker it
+resolved:
+
+    {"marker": "peak-overlap", "claim": "...", "verdict": "verified",
+     "stakes": "high",
+     "evidence": [{"kind": "file", "source": "orders-worker/values.yaml",
+                   "quote": "maxReplicas: 40"}]}
+
+Each evidence item names a source and, optionally, a quote from it:
+
+  file     some call read or searched a path containing every segment
+  url      some WebFetch fetched it
+  command  some Bash call contains every 4+ character token of it
+  quote    appears, whitespace- and case-normalized, in the result of a
+           call that matched the item's source
+
+Calls that write (Edit, Write, a Bash heredoc) never count. Agents copy
+their evidence into notes, so counting writes would let a receipt verify
+itself. A receipt with no evidence fails: there is nothing to check.
+
+WebFetch returns a model's summary of the page, not its text, so a quote
+checked only against WebFetch is UNCONFIRMED, never a pass. Cite a raw
+fetch instead (curl the page to a file, then read or grep the file).
+
+Output puts each claim beside its evidence, for the lead's side-by-side
+read. Exit 0 when every receipt passes, 1 when any fails or is
+unconfirmed, 2 on bad input.
+
+    check-receipts.py receipts.jsonl --agent <agentId>   # a sub-agent's
+    check-receipts.py receipts.jsonl --lead              # this session's
+    check-receipts.py receipts.jsonl --transcript <path.jsonl>
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+PROJECTS = Path.home() / ".claude" / "projects"
+WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
+HEREDOC = re.compile(r"<<-?\s*['\"]?\w+")
+REDIRECT = re.compile(r"(?<![0-9&])>>?\s*[^\s&>]|\btee\b")
+COMMAND_TOKEN = re.compile(r"[\w.=-]{4,}")
+KINDS = {"file", "url", "command"}
+
+
+# Transcripts
+
+def _text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = (b.get("text") or b.get("content") or "" for b in content if isinstance(b, dict))
+        return "\n".join(_text(p) for p in parts)
+    return ""
+
+
+def read_calls(path: Path) -> list[dict]:
+    """Every tool call in a Claude Code transcript, each with its result."""
+    calls, results = [], {}
+    for line in open(path, encoding="utf-8"):
+        content = (json.loads(line).get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        for b in content:
+            if b.get("type") == "tool_use":
+                calls.append({"id": b["id"], "name": b["name"], "input": b.get("input", {})})
+            elif b.get("type") == "tool_result":
+                results[b.get("tool_use_id")] = _text(b.get("content"))
+    for c in calls:
+        c["result"] = results.get(c["id"], "")
+    return calls
+
+
+def is_write(call: dict) -> bool:
+    """Edit-style tools, and Bash heredocs whose opening line sends the body
+    to a file. A heredoc fed to an interpreter (python3 - <<EOF) is a read."""
+    if call["name"] in WRITE_TOOLS:
+        return True
+    if call["name"] != "Bash":
+        return False
+    for line in call["input"].get("command", "").splitlines():
+        if HEREDOC.search(line):
+            return bool(REDIRECT.search(line))
+    return False
+
+
+def find_transcript(session: str, agent: str | None) -> Path:
+    """The lead's transcript for `session`, or its sub-agent `agent`'s.
+
+    Claude Code keeps a session at <projects>/<slug>/<session>.jsonl and its
+    sub-agents at <projects>/<slug>/<session>/subagents/agent-<id>.jsonl,
+    where <id> is the agentId in the Agent tool's result.
+    """
+    leads = list(PROJECTS.glob(f"*/{session}.jsonl"))
+    if len(leads) != 1:
+        sys.exit(f"check-receipts: found {len(leads)} transcripts for session {session}")
+    if agent is None:
+        return leads[0]
+    path = leads[0].with_suffix("") / "subagents" / f"agent-{agent}.jsonl"
+    if not path.exists():
+        sys.exit(f"check-receipts: no transcript at {path}")
+    return path
+
+
+# Checks
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def matches_source(item: dict, call: dict) -> bool:
+    kind, source = item["kind"], item["source"]
+    if kind == "file":
+        haystack = json.dumps(call["input"]).lower()
+        return all(seg.lower() in haystack for seg in re.split(r"[\s/]+", source) if seg)
+    if kind == "url":
+        return call["name"] == "WebFetch" and call["input"].get("url", "").rstrip("/") == source.rstrip("/")
+    tokens = COMMAND_TOKEN.findall(source)
+    return call["name"] == "Bash" and all(t in call["input"].get("command", "") for t in tokens)
+
+
+def check_item(item: dict, calls: list[dict]) -> tuple[str, str]:
+    """("pass" | "fail" | "unconfirmed", why)."""
+    hits = [c for c in calls if matches_source(item, c)]
+    if not hits:
+        return "fail", f"no {item['kind']} call matches {item['source']!r}"
+    quote = item.get("quote")
+    if not quote:
+        return "pass", ""
+    if all(c["name"] == "WebFetch" for c in hits):
+        return "unconfirmed", "quote checked only against a WebFetch summary; cite a raw fetch"
+    if any(_norm(quote) in _norm(c["result"]) for c in hits):
+        return "pass", ""
+    return "fail", f"quote not in any result from {item['source']!r}"
+
+
+def check_receipt(receipt: dict, calls: list[dict]) -> tuple[str, list[str]]:
+    """The receipt's status (its worst item's) and the reasons for it."""
+    evidence = receipt.get("evidence") or []
+    if not evidence:
+        return "fail", ["no evidence"]
+    order = ["pass", "unconfirmed", "fail"]
+    status, reasons = "pass", []
+    for item in evidence:
+        s, why = check_item(item, calls)
+        if order.index(s) > order.index(status):
+            status = s
+        if why:
+            reasons.append(why)
+    return status, reasons
+
+
+def validate(receipt: dict, lineno: int) -> None:
+    if not receipt.get("claim"):
+        raise ValueError(f"line {lineno}: receipt has no claim")
+    for item in receipt.get("evidence") or []:
+        if item.get("kind") not in KINDS:
+            raise ValueError(f"line {lineno}: evidence kind must be one of {sorted(KINDS)}, got {item.get('kind')!r}")
+        if not item.get("source"):
+            raise ValueError(f"line {lineno}: evidence item has no source")
+
+
+def load_receipts(path: Path) -> list[dict]:
+    receipts = []
+    for lineno, line in enumerate(open(path, encoding="utf-8"), 1):
+        if line.strip():
+            receipt = json.loads(line)
+            validate(receipt, lineno)
+            receipts.append(receipt)
+    return receipts
+
+
+# Report
+
+def side_by_side(receipt: dict, status: str, reasons: list[str]) -> str:
+    stakes = f"  [{receipt['stakes']}]" if receipt.get("stakes") else ""
+    lines = [f"{status.upper():11} {receipt.get('marker', '-')}{stakes}",
+             f"  claim:    {receipt['claim']}"]
+    for item in receipt.get("evidence") or []:
+        lines.append(f"  evidence: {item['kind']} {item['source']}")
+        if item.get("quote"):
+            lines.append(f"            \"{item['quote']}\"")
+    lines += [f"  why:      {r}" for r in reasons]
+    return "\n".join(lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("receipts", type=Path)
+    who = ap.add_mutually_exclusive_group(required=True)
+    who.add_argument("--agent", help="sub-agent id, from the Agent tool's result")
+    who.add_argument("--lead", action="store_true", help="the session's own transcript")
+    who.add_argument("--transcript", type=Path, help="a transcript path")
+    ap.add_argument("--session", default=os.environ.get("CLAUDE_CODE_SESSION_ID"),
+                    help="lead session id (default: $CLAUDE_CODE_SESSION_ID)")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args()
+
+    if args.transcript:
+        transcript = args.transcript
+    elif not args.session:
+        ap.error("no session id: pass --session or set CLAUDE_CODE_SESSION_ID")
+    else:
+        transcript = find_transcript(args.session, args.agent)
+    try:
+        receipts = load_receipts(args.receipts)
+    except (ValueError, json.JSONDecodeError) as e:
+        print(f"check-receipts: {args.receipts}: {e}", file=sys.stderr)
+        return 2
+
+    calls = [c for c in read_calls(transcript) if not is_write(c)]
+    results = [(r, *check_receipt(r, calls)) for r in receipts]
+    if args.json:
+        print(json.dumps([{**r, "status": s, "reasons": why} for r, s, why in results]))
+    else:
+        print("\n\n".join(side_by_side(r, s, why) for r, s, why in results))
+        counts = {s: sum(1 for _, x, _ in results if x == s) for s in ("pass", "unconfirmed", "fail")}
+        print(f"\n{len(results)} receipts: {counts['pass']} pass, {counts['unconfirmed']} unconfirmed, {counts['fail']} fail")
+    return 0 if all(s == "pass" for _, s, _ in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
