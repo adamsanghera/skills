@@ -16,16 +16,16 @@ Each evidence item names a source and quotes what it returned:
   url      fetch-source.py saved it to a file; the quote must come from a
            call that read or searched that file
   command  some Bash call contains every 4+ character token of it
-  quote    required; appears, whitespace- and case-normalized, in the
-           result of a call that matched the item's source
+  quote    required; appears verbatim (same case, same whitespace) in
+           the result of a call that matched the item's source
   hits     instead of a quote, for a command that found nothing: 0, and
            the matching call's result must be empty
 
 Quotes are required because a bare path only shows the agent touched a
 file (an `ls` names it), not that the file says what the claim needs.
-Quote whole lines with their context rather than a trimmed fragment.
-Read's line-number prefixes are ignored, so lines copied from a Read
-result match with or without them.
+Quotes are for the checker, not a person, so copy the text exactly as
+the file holds it. Read's line-number prefixes are the one thing removed
+before matching; they are Read's, not the file's.
 
 Calls that write (Edit, Write, a Bash heredoc) never count. Agents copy
 their evidence into notes, so counting writes would let a receipt verify
@@ -133,10 +133,9 @@ def find_transcript(session: str, agent: str | None) -> Path:
 
 
 # Checks
-
-def _norm(s: str) -> str:
-    return re.sub(r"\s+", " ", s).strip().lower()
-
+#
+# Agents write receipts to these rules. If you change how anything matches,
+# update "How the checker matches" in ../SKILL.md to say the same.
 
 def matches_source(item: dict, call: dict) -> bool:
     kind, source = item["kind"], item["source"]
@@ -203,7 +202,7 @@ def check_item(item: dict, calls: list[dict], require_quotes: bool = True) -> tu
         if require_quotes:
             return "fail", f"no quote from {item['source']!r}: quote the lines the claim rests on"
         return "pass", ""
-    if any(_norm(quote) in _norm(result_text(c)) for c in hits):
+    if any(quote in result_text(c) for c in hits):
         return "pass", ""
     return "fail", f"quote not in any result from {item['source']!r}"
 

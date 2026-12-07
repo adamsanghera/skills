@@ -57,8 +57,16 @@ class CheckReceipt(unittest.TestCase):
         return cr.check_receipt(rec, transcript(*calls))[0]
 
     def test_file_with_quote_from_its_result_passes(self):
-        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "maxReplicas:  40"})
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "maxReplicas: 40"})
         self.assertEqual(self.status(rec, READ_VALUES), "pass")
+
+    def test_quote_with_different_whitespace_fails(self):
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "maxReplicas:  40"})
+        self.assertEqual(self.status(rec, READ_VALUES), "fail")
+
+    def test_quote_with_different_case_fails(self):
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "maxreplicas: 40"})
+        self.assertEqual(self.status(rec, READ_VALUES), "fail")
 
     def test_quote_from_another_calls_result_fails(self):
         rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "Locks are held"})
