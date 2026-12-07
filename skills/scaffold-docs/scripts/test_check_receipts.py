@@ -18,6 +18,9 @@ FIXTURES = HERE / "fixtures" / "transcripts"
 _spec = importlib.util.spec_from_file_location("check_receipts", HERE / "check-receipts.py")
 cr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cr)
+_spec = importlib.util.spec_from_file_location("fetch_source", HERE / "fetch-source.py")
+fs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(fs)
 
 
 def transcript(*calls: tuple[str, dict, str]) -> list[dict]:
@@ -38,6 +41,10 @@ READ_VALUES = ("Read", {"file_path": "/repo/orders-worker/values.yaml"}, "     1
 GREP_RUN = ("Bash", {"command": "git log --all --oneline --grep=abc1234"}, "(Bash completed with no output)\n\n<system-reminder>\nnote\n</system-reminder>")
 LOG_RUN = ("Bash", {"command": "git log --oneline -S maxSurge"}, "a1b2c3d raise maxSurge to 50%")
 NOTES_HEREDOC = ("Bash", {"command": "cat >> notes.md <<'EOF'\nChecked: git log --all --oneline --grep=abc1234, no match.\nmaxReplicas: 40\nEOF"}, "")
+FETCH = ("Bash", {"command": "scripts/fetch-source.py https://example.com/docs/locks"},
+         "saved https://example.com/docs/locks to sources/example-com-docs-locks.txt (40 lines)")
+READ_SAVED = ("Read", {"file_path": "/repo/sources/example-com-docs-locks.txt"},
+              "     5\tRow locks are held until the transaction commits or rolls back.\n")
 WEBFETCH = ("WebFetch", {"url": "https://example.com/docs/locks", "prompt": "summarize"}, "Locks are held until commit.")
 
 
@@ -107,9 +114,26 @@ class CheckReceipt(unittest.TestCase):
         rec = receipt({"kind": "url", "source": "https://example.com/docs/locks/", "quote": "held until commit"})
         self.assertEqual(self.status(rec, WEBFETCH), "unconfirmed")
 
-    def test_webfetch_without_quote_fails(self):
+    def test_webfetch_without_quote_is_unconfirmed(self):
         rec = receipt({"kind": "url", "source": "https://example.com/docs/locks"})
-        self.assertEqual(self.status(rec, WEBFETCH), "fail")
+        self.assertEqual(self.status(rec, WEBFETCH), "unconfirmed")
+
+    def test_url_quoted_from_the_saved_copy_passes(self):
+        rec = receipt({"kind": "url", "source": "https://example.com/docs/locks/",
+                       "quote": "Row locks are held until the transaction commits or rolls back."})
+        self.assertEqual(self.status(rec, FETCH, READ_SAVED), "pass")
+
+    def test_url_saved_but_never_read_fails(self):
+        rec = receipt({"kind": "url", "source": "https://example.com/docs/locks", "quote": "Row locks"})
+        self.assertEqual(self.status(rec, FETCH), "fail")
+
+    def test_url_quote_missing_from_the_saved_copy_fails(self):
+        rec = receipt({"kind": "url", "source": "https://example.com/docs/locks", "quote": "Locks are held until commit."})
+        self.assertEqual(self.status(rec, FETCH, READ_SAVED, WEBFETCH), "fail")
+
+    def test_url_never_fetched_fails(self):
+        rec = receipt({"kind": "url", "source": "https://example.com/other", "quote": "Row locks"})
+        self.assertEqual(self.status(rec, FETCH, READ_SAVED), "fail")
 
     def test_no_evidence_fails(self):
         self.assertEqual(self.status(receipt(), READ_VALUES), "fail")
@@ -260,6 +284,20 @@ class FixturesArePublishable(unittest.TestCase):
             for what, pattern in self.LEAKS.items():
                 with self.subTest(path=path.name, leak=what):
                     self.assertIsNone(pattern.search(text))
+
+
+class FetchSource(unittest.TestCase):
+    def test_html_becomes_one_line_per_block(self):
+        html = ("<html><head><style>p{}</style><script>var x=1</script></head><body>"
+                "<h1>Locks</h1><p>Row locks are   held\nuntil <b>commit</b>.</p><ul><li>one</li><li>two</li></ul></body></html>")
+        self.assertEqual(fs.html_to_text(html), "Locks\nRow locks are held\nuntil commit.\none\ntwo\n")
+
+    def test_slug_is_filename_safe(self):
+        self.assertEqual(fs.slug_for("https://example.com/docs/a b?x=1"), "example-com-docs-a-b-x-1")
+
+    def test_saved_line_matches_what_the_checker_parses(self):
+        line = fs.SAVED_LINE.format(url="https://example.com/a", path="sources/example-com-a.txt")
+        self.assertEqual(cr.SAVED_LINE.findall(line), [("https://example.com/a", "sources/example-com-a.txt")])
 
 
 class Validate(unittest.TestCase):

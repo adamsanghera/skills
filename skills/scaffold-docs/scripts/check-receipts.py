@@ -13,7 +13,8 @@ resolved:
 Each evidence item names a source and quotes what it returned:
 
   file     some call read or searched a path containing every segment
-  url      some WebFetch fetched it
+  url      fetch-source.py saved it to a file; the quote must come from a
+           call that read or searched that file
   command  some Bash call contains every 4+ character token of it
   quote    required; appears, whitespace- and case-normalized, in the
            result of a call that matched the item's source
@@ -30,9 +31,9 @@ Calls that write (Edit, Write, a Bash heredoc) never count. Agents copy
 their evidence into notes, so counting writes would let a receipt verify
 itself. A receipt with no evidence fails: there is nothing to check.
 
-WebFetch returns a model's summary of the page, not its text, so a quote
-checked only against WebFetch is UNCONFIRMED, never a pass. Cite a raw
-fetch instead (curl the page to a file, then read or grep the file).
+WebFetch returns a model's summary of the page, not its text, so a URL
+cited from a WebFetch is UNCONFIRMED, never a pass: fetch it again with
+fetch-source.py.
 
 Output puts each claim beside its evidence, for the lead's side-by-side
 read. Exit 0 when every receipt passes, 1 when any fails or is
@@ -58,6 +59,8 @@ HARNESS_NOISE = re.compile(r"<system-reminder>.*?</system-reminder>|\(Bash compl
 HEREDOC = re.compile(r"<<-?\s*['\"]?\w+")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*[^\s&>]|\btee\b")
 COMMAND_TOKEN = re.compile(r"[\w.=-]{4,}")
+# fetch-source.py prints this; change both together.
+SAVED_LINE = re.compile(r"^saved (\S+) to (\S+)", re.M)
 KINDS = {"file", "url", "command"}
 
 
@@ -140,8 +143,6 @@ def matches_source(item: dict, call: dict) -> bool:
     if kind == "file":
         haystack = json.dumps(call["input"]).lower()
         return all(seg.lower() in haystack for seg in re.split(r"[\s/]+", source) if seg)
-    if kind == "url":
-        return call["name"] == "WebFetch" and call["input"].get("url", "").rstrip("/") == source.rstrip("/")
     tokens = COMMAND_TOKEN.findall(source)
     return call["name"] == "Bash" and all(t in call["input"].get("command", "") for t in tokens)
 
@@ -153,12 +154,46 @@ def result_text(call: dict) -> str:
     return READ_LINE_NUMBER.sub("", text) if call["name"] == "Read" else text
 
 
+def same_url(a: str, b: str) -> bool:
+    return a.rstrip("/") == b.rstrip("/")
+
+
+def saved_copies(url: str, calls: list[dict]) -> list[str]:
+    """Paths fetch-source.py saved `url` to, from its printed result."""
+    paths = []
+    for c in calls:
+        if c["name"] == "Bash" and "fetch-source" in c["input"].get("command", ""):
+            paths += [path for u, path in SAVED_LINE.findall(c["result"]) if same_url(u, url)]
+    return paths
+
+
+def fetched_by_webfetch(url: str, calls: list[dict]) -> bool:
+    return any(c["name"] == "WebFetch" and same_url(c["input"].get("url", ""), url) for c in calls)
+
+
+def readers_of(paths: list[str], calls: list[dict]) -> list[dict]:
+    """Calls, other than the fetch itself, whose input names a saved copy."""
+    names = {Path(p).name for p in paths}
+    return [c for c in calls if any(n in json.dumps(c["input"]) for n in names)
+            and "fetch-source" not in c["input"].get("command", "")]
+
+
 def check_item(item: dict, calls: list[dict], require_quotes: bool = True) -> tuple[str, str]:
     """("pass" | "fail" | "unconfirmed", why). require_quotes=False lets an
     item with neither quote nor hits pass on its source alone."""
-    hits = [c for c in calls if matches_source(item, c)]
-    if not hits:
-        return "fail", f"no {item['kind']} call matches {item['source']!r}"
+    if item["kind"] == "url":
+        copies = saved_copies(item["source"], calls)
+        if not copies and fetched_by_webfetch(item["source"], calls):
+            return "unconfirmed", f"{item['source']} came from WebFetch, a summary; fetch it with fetch-source.py and quote the saved file"
+        if not copies:
+            return "fail", f"fetch-source.py never saved {item['source']}"
+        hits = readers_of(copies, calls)
+        if not hits:
+            return "fail", f"no call read the saved copy of {item['source']}"
+    else:
+        hits = [c for c in calls if matches_source(item, c)]
+        if not hits:
+            return "fail", f"no {item['kind']} call matches {item['source']!r}"
     quote = item.get("quote")
     if item.get("hits") == 0:
         if any(not result_text(c).strip() for c in hits):
@@ -168,8 +203,6 @@ def check_item(item: dict, calls: list[dict], require_quotes: bool = True) -> tu
         if require_quotes:
             return "fail", f"no quote from {item['source']!r}: quote the lines the claim rests on"
         return "pass", ""
-    if all(c["name"] == "WebFetch" for c in hits):
-        return "unconfirmed", "quote checked only against a WebFetch summary; cite a raw fetch"
     if any(_norm(quote) in _norm(result_text(c)) for c in hits):
         return "pass", ""
     return "fail", f"quote not in any result from {item['source']!r}"
