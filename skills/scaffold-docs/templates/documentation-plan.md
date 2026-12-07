@@ -26,6 +26,16 @@ Things we know we need to investigate:
 (0x, 1x, 9x, etc.) do you expect to populate? Will any series need
 subdirectories?}
 
+## High-Stakes Claims
+
+Added kinds: {kinds of claim this tree treats as `high` stakes on top of
+the skill's fixed list (correctness and ordering, our own code or infra,
+compliance and vendor facts, claims of absence), each with one example.
+"None" if the fixed list is enough.}
+
+Refuter waived for: {kinds of `high` claim that skip the refuter in this
+tree, and why. "None" by default: every `high` claim gets one.}
+
 ## Success Criteria
 
 {When is this investigation "done enough" to feed into `/create-spec`?

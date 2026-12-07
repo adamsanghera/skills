@@ -48,6 +48,8 @@ docs/{project}/
 ├── scratch.md
 ├── appendix-data-sources.md
 ├── figures/                        # SVG visual guides, named {doc-stem}-{what}.svg
+├── receipts/                       # {task}.jsonl per sub-agent task, lead.jsonl (see Receipts)
+├── sources/                        # web pages saved by fetch-source.py, for receipts to quote
 │
 ├── {N}0-{series-name}.md          # Series index (every series gets one)
 ├── {N}1-{topic}.md                # Topic docs within the series
@@ -179,9 +181,111 @@ IDs should be unique within a project. Reuse the same ID across docs
 when multiple docs reference the same open question.
 
 During validation (Phase 3), review agents should flag remaining
-`TODO(*)` and `NOTE(unverified:*)` markers as issues.
-`NOTE(boundary:*)` and `NOTE(simplification:*)` are informational and
-don't need resolution.
+`TODO(author:*)`, `TODO(investigate:*)` and `NOTE(unverified:*)` markers
+as issues. `NOTE(boundary:*)` and `NOTE(simplification:*)` are
+informational and don't need resolution.
+
+Spell markers exactly as the table does. A drifted spelling such as
+`NOTE(investigate:x)` hides an open marker from every grep for the real
+forms. `scripts/lint-markers.py docs/{project}` lists misspelled markers
+and counts open ones; run it before any "no open markers" claim.
+
+## Receipts
+
+Whoever verifies a claim or resolves a marker, sub-agent or lead, writes a
+receipt for it: one JSON line naming the evidence and quoting it. A script
+then checks each receipt against the transcript of the agent that wrote
+it. This exists because agents report checks they never ran, cite docs
+they never opened, and quote pages that don't say it, and their final
+reports read the same either way.
+
+```json
+{"marker": "peak-overlap", "claim": "Peaks above maxReplicas come from rollout overlap.", "verdict": "verified", "stakes": "high", "evidence": [{"kind": "file", "source": "orders-worker/values.yaml", "quote": "autoscaling:\n  minReplicas: 4\n  maxReplicas: 40\nstrategy:\n  rollingUpdate:\n    maxSurge: 50%"}, {"kind": "command", "source": "git log -S maxSurge -- orders-worker/", "quote": "a1b2c3d raise maxSurge to 50% for faster rollouts"}, {"kind": "command", "source": "grep -rn replicas orders-worker/hpa-overrides/", "hits": 0}]}
+```
+
+- `claim` is the claim exactly as the doc states it. Don't paraphrase.
+- `verdict` is `verified`, `disproved` (the doc was corrected), or
+  `unresolved` (the marker stays).
+- `stakes` is `high` or `normal`, copied from the brief (see below).
+- Each evidence item is a `file`, `url` or `command`, and every one
+  carries a `quote` copied from what it returned. A path alone proves
+  only that the agent touched the file. Quote too much rather than too
+  little. Take whole lines and the context around them, never just the
+  fragment that sounds right.
+- A search that found nothing has nothing to quote. Give `"hits": 0`
+  instead, with the exact command, and the checker confirms its output was
+  empty. That covers every claim of absence.
+- WebFetch is fine for reading and skimming, but it is never receipt
+  evidence. It returns a model's summary, so a quote from it may be a
+  paraphrase, and the checker marks any URL cited from it UNCONFIRMED.
+  Fetch every page a receipt will cite with `scripts/fetch-source.py <url>`. `fetch-source.py` saves the page's text to
+  `sources/` and prints where. Read or grep that file, then cite the page
+  as `{"kind": "url", "source": "<url>", "quote": ...}`. The checker
+  follows the URL to the saved file and finds the quote there. Delete
+  saved pages the docs don't end up citing.
+
+**How the checker matches.** Write receipts to pass these rules, which
+are all it checks. Paste this list into every brief that asks for
+receipts.
+
+- **Mark every Bash command you may cite.** Start it with `EVIDENCE=1 `,
+  as in `EVIDENCE=1 git log --oneline -S maxSurge`. The assignment does
+  nothing when the command runs. The checker ignores every Bash call
+  without it, so an unmarked command can never be evidence, and neither
+  can a script that writes notes. Read and Grep need no marker.
+- A `command` item matches a marked Bash call whose command, after
+  `EVIDENCE=1 `, is exactly the cited command, character for character.
+  Cite it as you ran it, without the marker, including any `cd … &&` or
+  `| head`.
+- A `file` item matches a Read or Grep call, or a marked Bash call, whose
+  input contains every segment of the path. Segments split on `/` and
+  spaces, and case is ignored.
+- A `url` item matches only through `fetch-source.py`: the URL must
+  appear in a `saved <url> to <path>` line it printed. The quote is then
+  checked against calls whose input names the saved file.
+- A `quote` must appear verbatim in the output of a call that matched:
+  same case, same whitespace, same punctuation. Copy it from the tool
+  output. Don't fix typos, re-indent, join or split lines, or mark gaps
+  with `...`. To quote two separate places, give two evidence items. The
+  only thing removed before matching is the line number and tab Read puts
+  before each line, which are Read's, not the file's.
+- `"hits": 0` passes when a matched call's output is empty, apart from
+  the harness's own notes.
+- Calls that write files never match: Edit, Write, and a Bash heredoc
+  whose first line sends its text into a file (`cat > notes.md <<EOF`).
+  Writing your evidence into notes doesn't verify it.
+
+Receipts go in `receipts/{writer}.jsonl` beside `scratch.md`: one file
+per sub-agent task, and `receipts/lead.jsonl` for the lead.
+
+**Stakes.** The lead decides each marker's stakes when it writes the
+brief, so the sub-agent knows how hard to dig. These kinds are always
+`high`. A tree's `documentation-plan.md` can add kinds but not remove any:
+
+- Strong guarantees or claims about correctness and ordering: control-flow
+  semantics, what is or isn't a critical region under concurrency (locks,
+  transactions), error handling and disaster recovery. ("The status
+  update commits before the slow call, so no row lock is held during it.")
+- Claims about our own code or infra. ("orders-worker runs 40 replicas
+  at peak.")
+- Compliance and vendor facts. ("The vendor retains logs for 30 days.")
+- Claims of absence. ("Nothing else writes to this table.")
+
+A `high` claim gets a refuter (see Resolving markers), so its sub-agent
+should read the source itself rather than infer from a neighbour, and
+search for an absence with more than one pattern.
+
+**Checking.** Run the checker as soon as an agent's receipts exist:
+
+```bash
+scripts/check-receipts.py receipts/{task}.jsonl --agent <agentId>   # a sub-agent's
+scripts/check-receipts.py receipts/lead.jsonl --lead                # your own
+```
+
+The `agentId` is in the Agent tool's result. Each receipt prints as PASS,
+FAIL or UNCONFIRMED, with its claim beside its evidence. Calls that write
+(Edit, Write, a heredoc into a file) never count as evidence, so copying
+evidence into notes doesn't verify it.
 
 ## Investigation Tools
 
@@ -194,8 +298,10 @@ higher-quality evidence:
 - **Observability tooling**: Pull logs, metrics, traces, and dashboard
   data for runtime behavior — traffic patterns, latency, error rates,
   hot paths.
-- **Web search / `WebFetch`**: External documentation, reference
-  implementations, vendor docs.
+- **Web search / `WebFetch` / `scripts/fetch-source.py`**: External
+  documentation, reference implementations, vendor docs. Search and
+  WebFetch to find and skim pages. Fetch any page you'll cite with
+  `fetch-source.py` (see Receipts), since WebFetch isn't receipt evidence.
 - **Git history / `git log` / `git blame`**: Understand *why* code was
   written the way it was.
 - **Other codebases**: Reference implementations from other projects
@@ -326,6 +432,12 @@ spawn sub-agents to parallelize. Each sub-agent gets:
 - A strict instruction to not edit files outside its assignment
 - The three consistency expectations above
 - The visual-guide check: which of its docs earn a figure
+- Its markers to resolve, each with its stakes, and its receipts file
+  (`receipts/{task}.jsonl`). Say that the lead will check every receipt
+  against the sub-agent's transcript after it returns, and paste the
+  receipt format and "How the checker matches" from Receipts above.
+- That WebFetch is fine for skimming but never counts as receipt
+  evidence: every page it cites must come from `fetch-source.py`
 
 File ownership boundaries are critical. Sub-agents that share files
 will clobber each other.
@@ -350,7 +462,37 @@ merges duplicates and reindexes once.
   Don't block on each one individually; collect related questions and
   ask them together. Update the doc once answered.
 - `NOTE(unverified:*)` — attempt to verify against code/data. If
-  verified, remove the marker. If disproved, update the claim.
+  verified, remove the marker. If disproved, update the claim. Either
+  way, write a receipt.
+
+A marker deleted by a sub-agent stays deleted only after the lead:
+
+1. **Runs the checker** on that sub-agent's receipts. A deletion with no
+   receipt counts as a FAIL. On any FAIL or UNCONFIRMED, send the
+   checker's output back to the same sub-agent (SendMessage, so it keeps
+   its context) and check its new receipts once. If they fail again,
+   restore the marker and log the claim in `scratch.md` as unverified.
+   Then leave the user a comment on it in galley:
+   `galley docs comments add <doc> --quote "<claim text>" -m "<checker output>"`.
+   One retry only: more would reward receipts that pass over checks that
+   were done.
+2. **Reads each claim beside its quote.** The checker prints them
+   together. Ask whether the quote supports *this* claim, not a
+   neighbouring one: confirming the numbers doesn't confirm why they are
+   what they are.
+3. **Sends every `high` claim to a refuter**: a fresh sub-agent given the
+   claim, its receipt and the sources, told to find the strongest reason
+   it is wrong and to write its own receipts. This is the only step that
+   catches a wrong inference from a source that was read correctly. A
+   commit releases row locks, and a launch date is not a founding date.
+   Skip it only for kinds of claim the documentation plan waives under
+   High-Stakes Claims, which the user agrees to while seeding the tree. A
+   refuted claim goes back in the doc as `NOTE(unverified:…)` with a
+   galley comment, as in step 1.
+
+Your own claims follow the same rules: write the receipt, run the
+checker with `--lead`, and send your `high` claims to a refuter. If one
+of your receipts fails, redo the check or leave the marker.
 
 **Bias toward asking.** When investigation surfaces a decision point —
 a design tradeoff, an ambiguous requirement, a finding that could be
@@ -367,9 +509,12 @@ is to make them.
 
 ### Phase 3: Validate
 
-1. **Group docs by theme** (5-8 groups, one agent per group).
+1. **Lint markers**: `scripts/lint-markers.py docs/{project}`. Fix every
+   misspelling before counting what's still open.
 
-2. **Spawn review agents.** Each writes a `reviews/{filename}.review.md`
+2. **Group docs by theme** (5-8 groups, one agent per group).
+
+3. **Spawn review agents.** Each writes a `reviews/{filename}.review.md`
    per doc with: verdict (sound / minor-issues / needs-revision),
    2-3 sentence summary, validated claims, uncited statistics,
    clarity issues, cross-reference issues, and visuals: a figure that's
@@ -380,10 +525,10 @@ is to make them.
    heading — subagent final reports are not kept in agent transcripts
    after summarization.
 
-3. **Synthesize** into `reviews/00-summary.md` with aggregate verdicts,
+4. **Synthesize** into `reviews/00-summary.md` with aggregate verdicts,
    systemic issues, and a prioritized fix list.
 
-4. **Spawn copy-write agents** to fold review feedback into original
+5. **Spawn copy-write agents** to fold review feedback into original
    docs. Group by *fix type* (e.g. "add citations everywhere",
    "fix cross-references"), not by original review groups — one agent
    owning one class of change across the whole tree produces more
