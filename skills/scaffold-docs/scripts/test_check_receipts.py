@@ -52,8 +52,8 @@ READ_SAVED = ("Read", {"file_path": "/repo/sources/example-com-docs-locks.txt"},
 WEBFETCH = ("WebFetch", {"url": "https://example.com/docs/locks", "prompt": "summarize"}, "Locks are held until commit.")
 
 
-def receipt(*evidence: dict) -> dict:
-    return {"marker": "m", "claim": "a claim", "evidence": list(evidence)}
+def receipt(*evidence: dict) -> "cr.Receipt":
+    return cr.Receipt.from_json({"marker": "m", "claim": "a claim", "evidence": list(evidence)})
 
 
 class CheckReceipt(unittest.TestCase):
@@ -187,7 +187,7 @@ class ExtractToolCalls(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
             f.write("\n".join(json.dumps(x) for x in lines))
         [call] = cr.extract_tool_calls(Path(f.name))
-        self.assertEqual(call["result"], "the real result")
+        self.assertEqual(call.result, "the real result")
 
 
 def recorded_versions() -> list[Path]:
@@ -198,9 +198,9 @@ def find(calls: list[dict], name: str, prefix: str) -> dict:
     """The one call named `name` whose path, command or URL starts with
     `prefix` (after any /repo/ root)."""
     def target(c):
-        i = c["input"]
+        i = c.input
         return (i.get("file_path") or i.get("command") or i.get("url") or "").removeprefix("/repo/")
-    hits = [c for c in calls if c["name"] == name and target(c).startswith(prefix)]
+    hits = [c for c in calls if c.name == name and target(c).startswith(prefix)]
     if len(hits) != 1:
         raise AssertionError(f"{len(hits)} {name} calls start with {prefix!r}")
     return hits[0]
@@ -224,14 +224,14 @@ class RecordedTranscripts(unittest.TestCase):
                     (find(calls, "WebFetch", "https://example.com"), "Example Domain"),
                 ]
                 for call, expected in reads:
-                    self.assertFalse(cr.is_write(call), call["input"])
-                    self.assertIn(expected, call["result"])
+                    self.assertFalse(cr.is_write(call), call.input)
+                    self.assertIn(expected, call.result)
                 self.assertTrue(cr.is_write(find(calls, "Bash", "cat > ")))
                 for name in ("Write", "Edit"):
-                    self.assertTrue(all(cr.is_write(c) for c in calls if c["name"] == name))
-                    self.assertTrue(any(c["name"] == name for c in calls), name)
+                    self.assertTrue(all(cr.is_write(c) for c in calls if c.name == name))
+                    self.assertTrue(any(c.name == name for c in calls), name)
                 # ToolSearch returns tool references, not text.
-                self.assertTrue(all(c["result"] for c in calls if c["name"] != "ToolSearch"), "a call has no result")
+                self.assertTrue(all(c.result for c in calls if c.name != "ToolSearch"), "a call has no result")
 
     def test_receipts_check_against_a_real_recording(self):
         for rec in recorded_versions():
@@ -259,7 +259,7 @@ class RecordedTranscripts(unittest.TestCase):
         for rec in recorded_versions():
             with self.subTest(version=rec.parent.name):
                 [agent] = cr.extract_tool_calls(rec / "lead.jsonl")
-                self.assertEqual(agent["name"], "Agent")
+                self.assertEqual(agent.name, "Agent")
                 lead_lines = [json.loads(l) for l in (rec / "lead.jsonl").read_text().splitlines()]
                 agent_id = next(l["toolUseResult"]["agentId"] for l in lead_lines
                                 if isinstance(l.get("toolUseResult"), dict) and "agentId" in l["toolUseResult"])
@@ -296,9 +296,9 @@ class RealTranscripts(unittest.TestCase):
                             elif b.get("type") == "tool_result":
                                 results.append(b["tool_use_id"])
                 calls = cr.extract_tool_calls(path)
-                self.assertEqual([c["id"] for c in calls], uses)
+                self.assertEqual([c.id for c in calls], uses)
                 self.assertEqual(sorted(results), sorted(uses))
-                self.assertTrue(all(c["result"] for c in calls))
+                self.assertTrue(all(c.result for c in calls))
 
 
 class FixturesArePublishable(unittest.TestCase):
@@ -339,23 +339,29 @@ class FetchSource(unittest.TestCase):
 class Validate(unittest.TestCase):
     def test_rejects_unknown_kind(self):
         with self.assertRaises(ValueError):
-            cr.validate(receipt({"kind": "quote", "source": "x"}), 1)
+            receipt({"kind": "quote", "source": "x"})
 
     def test_rejects_missing_source(self):
         with self.assertRaises(ValueError):
-            cr.validate(receipt({"kind": "file"}), 1)
+            receipt({"kind": "file"})
 
     def test_rejects_hits_on_a_file(self):
         with self.assertRaises(ValueError):
-            cr.validate(receipt({"kind": "file", "source": "x", "hits": 0}), 1)
+            receipt({"kind": "file", "source": "x", "hits": 0})
 
     def test_rejects_nonzero_hits(self):
         with self.assertRaises(ValueError):
-            cr.validate(receipt({"kind": "command", "source": "x", "hits": 3}), 1)
+            receipt({"kind": "command", "source": "x", "hits": 3})
 
     def test_rejects_missing_claim(self):
         with self.assertRaises(ValueError):
-            cr.validate({"evidence": []}, 1)
+            cr.Receipt.from_json({"evidence": []}, 1)
+
+    def test_rejects_unknown_keys(self):
+        with self.assertRaises(ValueError):
+            receipt({"kind": "file", "source": "x", "qoute": "typo"})
+        with self.assertRaises(ValueError):
+            cr.Receipt.from_json({"claim": "c", "evidance": []}, 1)
 
 
 if __name__ == "__main__":
