@@ -34,8 +34,9 @@ def transcript(*calls: tuple[str, dict, str]) -> list[dict]:
     return [c for c in cr.extract_tool_calls(Path(f.name)) if not cr.is_write(c)]
 
 
-READ_VALUES = ("Read", {"file_path": "/repo/orders-worker/values.yaml"}, "replicas: 4\nmaxReplicas: 40\n")
-GREP_RUN = ("Bash", {"command": "git log --all --oneline --grep=abc1234"}, "")
+READ_VALUES = ("Read", {"file_path": "/repo/orders-worker/values.yaml"}, "     1\treplicas: 4\n     2\tmaxReplicas: 40\n")
+GREP_RUN = ("Bash", {"command": "git log --all --oneline --grep=abc1234"}, "(Bash completed with no output)\n\n<system-reminder>\nnote\n</system-reminder>")
+LOG_RUN = ("Bash", {"command": "git log --oneline -S maxSurge"}, "a1b2c3d raise maxSurge to 50%")
 NOTES_HEREDOC = ("Bash", {"command": "cat >> notes.md <<'EOF'\nChecked: git log --all --oneline --grep=abc1234, no match.\nmaxReplicas: 40\nEOF"}, "")
 WEBFETCH = ("WebFetch", {"url": "https://example.com/docs/locks", "prompt": "summarize"}, "Locks are held until commit.")
 
@@ -60,12 +61,32 @@ class CheckReceipt(unittest.TestCase):
         rec = receipt({"kind": "file", "source": "billing-worker/values.yaml"})
         self.assertEqual(self.status(rec, READ_VALUES), "fail")
 
-    def test_command_that_ran_passes(self):
-        rec = receipt({"kind": "command", "source": "git log --all --oneline --grep=abc1234"})
+    def test_multiline_quote_from_read_matches_without_line_numbers(self):
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "replicas: 4\nmaxReplicas: 40"})
+        self.assertEqual(self.status(rec, READ_VALUES), "pass")
+
+    def test_file_without_quote_fails(self):
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml"})
+        self.assertEqual(self.status(rec, READ_VALUES), "fail")
+
+    def test_quotes_optional_when_not_required(self):
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml"})
+        self.assertEqual(cr.check_receipt(rec, transcript(READ_VALUES), require_quotes=False)[0], "pass")
+
+    def test_command_with_quote_passes(self):
+        rec = receipt({"kind": "command", "source": "git log --oneline -S maxSurge", "quote": "a1b2c3d raise maxSurge to 50%"})
+        self.assertEqual(self.status(rec, LOG_RUN), "pass")
+
+    def test_empty_search_with_zero_hits_passes(self):
+        rec = receipt({"kind": "command", "source": "git log --all --oneline --grep=abc1234", "hits": 0})
         self.assertEqual(self.status(rec, GREP_RUN), "pass")
 
+    def test_zero_hits_fails_when_search_found_something(self):
+        rec = receipt({"kind": "command", "source": "git log --oneline -S maxSurge", "hits": 0})
+        self.assertEqual(self.status(rec, LOG_RUN), "fail")
+
     def test_command_only_in_written_notes_fails(self):
-        rec = receipt({"kind": "command", "source": "git log --all --oneline --grep=abc1234"})
+        rec = receipt({"kind": "command", "source": "git log --all --oneline --grep=abc1234", "hits": 0})
         self.assertEqual(self.status(rec, NOTES_HEREDOC), "fail")
 
     def test_quote_only_in_written_notes_fails(self):
@@ -74,7 +95,7 @@ class CheckReceipt(unittest.TestCase):
 
     def test_edit_and_write_never_count(self):
         write = ("Write", {"file_path": "/repo/orders-worker/values.yaml", "content": "x"}, "ok")
-        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml"})
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "x"})
         self.assertEqual(self.status(rec, write), "fail")
 
     def test_interpreter_heredoc_is_a_read(self):
@@ -86,17 +107,17 @@ class CheckReceipt(unittest.TestCase):
         rec = receipt({"kind": "url", "source": "https://example.com/docs/locks/", "quote": "held until commit"})
         self.assertEqual(self.status(rec, WEBFETCH), "unconfirmed")
 
-    def test_webfetch_without_quote_passes(self):
+    def test_webfetch_without_quote_fails(self):
         rec = receipt({"kind": "url", "source": "https://example.com/docs/locks"})
-        self.assertEqual(self.status(rec, WEBFETCH), "pass")
+        self.assertEqual(self.status(rec, WEBFETCH), "fail")
 
     def test_no_evidence_fails(self):
         self.assertEqual(self.status(receipt(), READ_VALUES), "fail")
 
     def test_worst_item_wins(self):
-        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml"},
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "quote": "maxReplicas: 40"},
                       {"kind": "url", "source": "https://example.com/docs/locks", "quote": "held"},
-                      {"kind": "command", "source": "git grep never-ran"})
+                      {"kind": "command", "source": "git grep never-ran", "hits": 0})
         self.assertEqual(self.status(rec, READ_VALUES, WEBFETCH), "fail")
 
 
@@ -158,6 +179,22 @@ class RecordedTranscripts(unittest.TestCase):
                     self.assertTrue(any(c["name"] == name for c in calls), name)
                 # ToolSearch returns tool references, not text.
                 self.assertTrue(all(c["result"] for c in calls if c["name"] != "ToolSearch"), "a call has no result")
+
+    def test_receipts_check_against_a_real_recording(self):
+        cases = [
+            ({"kind": "file", "source": "orders-worker/values.yaml",
+              "quote": "replicas: 4\nmaxReplicas: 40\nmaxSurge: 50%"}, "pass"),
+            ({"kind": "command", "source": "grep -rn billing orders-worker", "hits": 0}, "pass"),
+            ({"kind": "command", "source": "git log --oneline -S maxSurge", "hits": 0}, "fail"),
+            ({"kind": "command", "source": "git log --oneline -S maxSurge", "quote": "raise maxSurge to 50%"}, "pass"),
+            ({"kind": "file", "source": "notes.md", "quote": "Checked: git log"}, "fail"),
+        ]
+        for rec in recorded_versions():
+            [path] = (rec / "subagents").glob("agent-*.jsonl")
+            calls = [c for c in cr.extract_tool_calls(path) if not cr.is_write(c)]
+            for item, expected in cases:
+                with self.subTest(version=rec.parent.name, item=item):
+                    self.assertEqual(cr.check_receipt(receipt(item), calls)[0], expected)
 
     def test_find_transcript_follows_the_agent_id(self):
         for rec in recorded_versions():
@@ -233,6 +270,14 @@ class Validate(unittest.TestCase):
     def test_rejects_missing_source(self):
         with self.assertRaises(ValueError):
             cr.validate(receipt({"kind": "file"}), 1)
+
+    def test_rejects_hits_on_a_file(self):
+        with self.assertRaises(ValueError):
+            cr.validate(receipt({"kind": "file", "source": "x", "hits": 0}), 1)
+
+    def test_rejects_nonzero_hits(self):
+        with self.assertRaises(ValueError):
+            cr.validate(receipt({"kind": "command", "source": "x", "hits": 3}), 1)
 
     def test_rejects_missing_claim(self):
         with self.assertRaises(ValueError):

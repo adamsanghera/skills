@@ -10,13 +10,21 @@ resolved:
      "evidence": [{"kind": "file", "source": "orders-worker/values.yaml",
                    "quote": "maxReplicas: 40"}]}
 
-Each evidence item names a source and, optionally, a quote from it:
+Each evidence item names a source and quotes what it returned:
 
   file     some call read or searched a path containing every segment
   url      some WebFetch fetched it
   command  some Bash call contains every 4+ character token of it
-  quote    appears, whitespace- and case-normalized, in the result of a
-           call that matched the item's source
+  quote    required; appears, whitespace- and case-normalized, in the
+           result of a call that matched the item's source
+  hits     instead of a quote, for a command that found nothing: 0, and
+           the matching call's result must be empty
+
+Quotes are required because a bare path only shows the agent touched a
+file (an `ls` names it), not that the file says what the claim needs.
+Quote whole lines with their context rather than a trimmed fragment.
+Read's line-number prefixes are ignored, so lines copied from a Read
+result match with or without them.
 
 Calls that write (Edit, Write, a Bash heredoc) never count. Agents copy
 their evidence into notes, so counting writes would let a receipt verify
@@ -44,6 +52,9 @@ from pathlib import Path
 
 PROJECTS = Path.home() / ".claude" / "projects"
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
+READ_LINE_NUMBER = re.compile(r"^\s*\d+\t", re.M)
+# Text the harness adds to a tool result; none of it is the command's output.
+HARNESS_NOISE = re.compile(r"<system-reminder>.*?</system-reminder>|\(Bash completed with no output\)", re.S)
 HEREDOC = re.compile(r"<<-?\s*['\"]?\w+")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*[^\s&>]|\btee\b")
 COMMAND_TOKEN = re.compile(r"[\w.=-]{4,}")
@@ -135,22 +146,36 @@ def matches_source(item: dict, call: dict) -> bool:
     return call["name"] == "Bash" and all(t in call["input"].get("command", "") for t in tokens)
 
 
-def check_item(item: dict, calls: list[dict]) -> tuple[str, str]:
-    """("pass" | "fail" | "unconfirmed", why)."""
+def result_text(call: dict) -> str:
+    """A call's result as the tool printed it: no harness notes, and no
+    line-number prefixes on a Read."""
+    text = HARNESS_NOISE.sub("", call["result"])
+    return READ_LINE_NUMBER.sub("", text) if call["name"] == "Read" else text
+
+
+def check_item(item: dict, calls: list[dict], require_quotes: bool = True) -> tuple[str, str]:
+    """("pass" | "fail" | "unconfirmed", why). require_quotes=False lets an
+    item with neither quote nor hits pass on its source alone."""
     hits = [c for c in calls if matches_source(item, c)]
     if not hits:
         return "fail", f"no {item['kind']} call matches {item['source']!r}"
     quote = item.get("quote")
+    if item.get("hits") == 0:
+        if any(not result_text(c).strip() for c in hits):
+            return "pass", ""
+        return "fail", f"{item['source']!r} returned output, not 0 hits"
     if not quote:
+        if require_quotes:
+            return "fail", f"no quote from {item['source']!r}: quote the lines the claim rests on"
         return "pass", ""
     if all(c["name"] == "WebFetch" for c in hits):
         return "unconfirmed", "quote checked only against a WebFetch summary; cite a raw fetch"
-    if any(_norm(quote) in _norm(c["result"]) for c in hits):
+    if any(_norm(quote) in _norm(result_text(c)) for c in hits):
         return "pass", ""
     return "fail", f"quote not in any result from {item['source']!r}"
 
 
-def check_receipt(receipt: dict, calls: list[dict]) -> tuple[str, list[str]]:
+def check_receipt(receipt: dict, calls: list[dict], require_quotes: bool = True) -> tuple[str, list[str]]:
     """The receipt's status (its worst item's) and the reasons for it."""
     evidence = receipt.get("evidence") or []
     if not evidence:
@@ -158,7 +183,7 @@ def check_receipt(receipt: dict, calls: list[dict]) -> tuple[str, list[str]]:
     order = ["pass", "unconfirmed", "fail"]
     status, reasons = "pass", []
     for item in evidence:
-        s, why = check_item(item, calls)
+        s, why = check_item(item, calls, require_quotes)
         if order.index(s) > order.index(status):
             status = s
         if why:
@@ -172,6 +197,8 @@ def validate(receipt: dict, lineno: int) -> None:
     for item in receipt.get("evidence") or []:
         if item.get("kind") not in KINDS:
             raise ValueError(f"line {lineno}: evidence kind must be one of {sorted(KINDS)}, got {item.get('kind')!r}")
+        if "hits" in item and (item["kind"] != "command" or item["hits"] != 0 or item.get("quote")):
+            raise ValueError(f"line {lineno}: hits is for a command that found nothing: 0, with no quote")
         if not item.get("source"):
             raise ValueError(f"line {lineno}: evidence item has no source")
 
@@ -197,7 +224,9 @@ def side_by_side(receipt: dict, status: str, reasons: list[str]) -> str:
     for item in receipt.get("evidence") or []:
         lines.append(f"  evidence: {item['kind']} {item['source']}")
         if item.get("quote"):
-            lines.append(f"            \"{item['quote']}\"")
+            lines += [f"            | {q}" for q in item["quote"].splitlines()]
+        elif "hits" in item:
+            lines.append(f"            | ({item['hits']} hits)")
     lines += [f"  why:      {r}" for r in reasons]
     return "\n".join(lines)
 
