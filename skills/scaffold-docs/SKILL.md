@@ -47,6 +47,7 @@ docs/{project}/
 ├── documentation-plan.md
 ├── scratch.md
 ├── appendix-data-sources.md
+├── figures/                        # SVG visual guides, named {doc-stem}-{what}.svg
 │
 ├── {N}0-{series-name}.md          # Series index (every series gets one)
 ├── {N}1-{topic}.md                # Topic docs within the series
@@ -285,6 +286,31 @@ The core loop within a series:
 4. **Track new questions.** One finding typically spawns 2-3 new
    questions. Add them to the investigation queue.
 5. **Update `scratch.md`** with session progress.
+6. **Before calling a doc done, ask where a picture would help** (see
+   Visual guides below), and draw it if one would.
+
+**Visual guides.** Some findings are shapes: a request's path across
+services, a state machine, an incident timeline, a before/after layout,
+which tables point at which. Prose makes the reader build that picture
+in their head. When a reader would reach for a whiteboard, draw it as a
+hand-written SVG:
+
+- Save it as `figures/{doc-stem}-{what}.svg` and embed it with
+  `![what to notice](figures/{doc-stem}-{what}.svg)`. SVG is text, so it
+  diffs, and it renders in galley's docs view and on GitHub.
+- One idea per figure. The prose still states the finding; the figure
+  shows its shape, and the alt text says what to notice.
+- Labels are `<text>` elements, not paths, so they stay searchable and
+  editable. Use a `viewBox` with no fixed size, a system font, a white
+  background rect so it reads in dark mode, and two or three colors.
+- A figure is a claim like any other: one drawn from code or data cites
+  its source in the sentence that introduces it.
+- Look at it before you call it done. `qlmanage -t -s 1000 -o /tmp/figs
+  figures/x.svg` writes a PNG you can open with the Read tool. Fix
+  overlapping text, clipped labels, and arrows that point at nothing.
+- For charts of real numbers, follow the `dataviz` skill instead.
+
+Don't draw what a short list already says.
 
 **Sub-agents**: When the investigation queue has 3+ independent threads,
 spawn sub-agents to parallelize. Each sub-agent gets:
@@ -292,6 +318,7 @@ spawn sub-agents to parallelize. Each sub-agent gets:
 - The list of files it owns (reads and writes)
 - A strict instruction to not edit files outside its assignment
 - The three consistency expectations above
+- The visual-guide check: which of its docs earn a figure
 
 File ownership boundaries are critical. Sub-agents that share files
 will clobber each other.
@@ -338,7 +365,8 @@ is to make them.
 2. **Spawn review agents.** Each writes a `reviews/{filename}.review.md`
    per doc with: verdict (sound / minor-issues / needs-revision),
    2-3 sentence summary, validated claims, uncited statistics,
-   clarity issues, cross-reference issues. If a subagent will return a
+   clarity issues, cross-reference issues, and visuals: a figure that's
+   missing where the prose describes a shape, or one that misleads. If a subagent will return a
    list the lead must act on later (appendix rows, cross-doc fixes),
    tell it to append the same list to `scratch.md` under a dated
    heading — subagent final reports are not kept in agent transcripts
@@ -379,3 +407,5 @@ If context is lost between sessions:
 3. **Interconnected**: docs cross-reference each other; the tree has a
    navigable narrative arc.
 4. **Resumable**: `scratch.md` lets a fresh agent continue seamlessly.
+5. **Shown, where shape matters**: flows, states, and timelines get a
+   figure, not just a paragraph.
