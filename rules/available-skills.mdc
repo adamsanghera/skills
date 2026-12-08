@@ -50,6 +50,6 @@ somewhere else.
 
 Always-on rules (not skills): **memory** and **agent-dash** — see
 `rules/*.mdc`. Local review of diffs and docs (galley) lives in the
-galley repo's `galley-comments` skill, not here.
+galley repo's `galley` skill, not here.
 **agent-dash** is Cursor's session dashboard. Pi does not load it; Pi's
 standing file is `pi/AGENTS.md`.

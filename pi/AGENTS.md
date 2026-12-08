@@ -6,7 +6,7 @@ background shell. Your tools are `read`, `bash`, `edit`, and `write`.
 
 A long wait (`galley comments wait`, `galley docs comments wait`, `galley
 review`) is parked on a pi-subagents `delegate` child, as the
-galley-comments skill describes for Pi. If only
+galley skill describes for Pi. If only
 `subagents_enable` is visible, call it first. When a skill says to spawn a
 sub-agent, use that same `delegate` tool.
 

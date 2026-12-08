@@ -539,7 +539,7 @@ is to make them.
 1. **Serve the tree in galley**: `galley docs docs/{project}`, and give
    the user the URL it prints.
 2. **Watch for comments** with `galley docs comments wait docs/{project}`,
-   then answer them with `/galley-comments`.
+   then answer them with `/galley`.
 3. **Update `scratch.md`** with the review state: what is waiting on the
    user, and which threads are resolved.
 
