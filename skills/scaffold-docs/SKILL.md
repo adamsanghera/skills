@@ -203,57 +203,29 @@ reports read the same either way.
 {"marker": "peak-overlap", "claim": "Peaks above maxReplicas come from rollout overlap.", "verdict": "verified", "stakes": "high", "evidence": [{"kind": "file", "source": "orders-worker/values.yaml", "quote": "autoscaling:\n  minReplicas: 4\n  maxReplicas: 40\nstrategy:\n  rollingUpdate:\n    maxSurge: 50%"}, {"kind": "command", "source": "git log -S maxSurge -- orders-worker/", "quote": "a1b2c3d raise maxSurge to 50% for faster rollouts"}, {"kind": "command", "source": "grep -rn replicas orders-worker/hpa-overrides/", "hits": 0}]}
 ```
 
-- `claim` is the claim exactly as the doc states it. Don't paraphrase.
-- `verdict` is `verified`, `disproved` (the doc was corrected), or
-  `unresolved` (the marker stays).
-- `stakes` is `high` or `normal`, copied from the brief (see below).
-- Each evidence item is a `file`, `url` or `command`, and every one
-  carries a `quote` copied from what it returned. A path alone proves
-  only that the agent touched the file. Quote too much rather than too
-  little. Take whole lines and the context around them, never just the
-  fragment that sounds right.
-- A search that found nothing has nothing to quote. Give `"hits": 0`
-  instead, with the exact command, and the checker confirms its output was
-  empty. That covers every claim of absence.
-- WebFetch is fine for reading and skimming, but it is never receipt
-  evidence. It returns a model's summary, so a quote from it may be a
-  paraphrase, and the checker marks any URL cited from it UNCONFIRMED.
-  Fetch every page a receipt will cite with `scripts/fetch-source.py <url>`. `fetch-source.py` saves the page's text to
-  `sources/` and prints where. Read or grep that file, then cite the page
-  as `{"kind": "url", "source": "<url>", "quote": ...}`. The checker
-  follows the URL to the saved file and finds the quote there. Delete
-  saved pages the docs don't end up citing.
+The format, and every rule the checker applies, live in the checker:
+`scripts/check-receipts.py --print-rules` prints them. Every brief that
+asks for receipts includes that output verbatim, so a brief can't drift
+from what gets checked. They come down to these points:
 
-**How the checker matches.** Write receipts to pass these rules, which
-are all it checks. Paste this list into every brief that asks for
-receipts.
-
-- **Mark every Bash command you may cite.** Start it with `EVIDENCE=1 `,
-  as in `EVIDENCE=1 git log --oneline -S maxSurge`. The assignment does
-  nothing when the command runs. The checker ignores every Bash call
-  without it, so an unmarked command can never be evidence, and neither
-  can a script that writes notes. Read and Grep need no marker.
-- A `command` item matches a marked Bash call whose command, after
-  `EVIDENCE=1 `, is exactly the cited command, character for character.
-  Cite it as you ran it, without the marker, including any `cd … &&` or
-  `| head`.
-- A `file` item matches a Read or Grep call, or a marked Bash call, whose
-  input contains every segment of the path. Segments split on `/` and
-  spaces, and case is ignored.
-- A `url` item matches only through `fetch-source.py`: the URL must
-  appear in a `saved <url> to <path>` line it printed. The quote is then
-  checked against calls whose input names the saved file.
-- A `quote` must appear verbatim in the output of a call that matched:
-  same case, same whitespace, same punctuation. Copy it from the tool
-  output. Don't fix typos, re-indent, join or split lines, or mark gaps
-  with `...`. To quote two separate places, give two evidence items. The
-  only thing removed before matching is the line number and tab Read puts
-  before each line, which are Read's, not the file's.
-- `"hits": 0` passes when a matched call's output is empty, apart from
-  the harness's own notes.
-- Calls that write files never match: Edit, Write, and a Bash heredoc
-  whose first line sends its text into a file (`cat > notes.md <<EOF`).
-  Writing your evidence into notes doesn't verify it.
+- `claim` is the claim exactly as the doc states it, and `verdict` is
+  `verified`, `disproved` (the doc was corrected) or `unresolved` (the
+  marker stays). An unresolved receipt needs no evidence.
+- Every evidence item quotes, verbatim, what its file, URL or command
+  returned. A path alone proves only that the agent touched the file.
+- A claim of absence gives `"hits": 0` from a real search that hides
+  nothing. A high-stakes absence needs two searches with different
+  patterns.
+- Bash evidence is marked: the command starts with `EVIDENCE=1 `. The
+  checker ignores unmarked Bash calls and every call that writes a file.
+- WebFetch is fine for skimming, but never receipt evidence: it returns a
+  model's summary. Fetch every page a receipt will cite with
+  `scripts/fetch-source.py <url>`, which saves its text to `sources/`.
+  Delete saved pages the docs don't end up citing.
+- Refuters write receipts too, with `"role": "refuter"`: one for every
+  claim they attack, including the ones that survive.
+- Agents run `scripts/check-receipts.py --preflight <file>` before they
+  return. It checks format only, never evidence.
 
 Receipts go in `receipts/{writer}.jsonl` beside `scratch.md`: one file
 per sub-agent task, and `receipts/lead.jsonl` for the lead.
@@ -283,9 +255,9 @@ scripts/check-receipts.py receipts/lead.jsonl --lead                # your own
 ```
 
 The `agentId` is in the Agent tool's result. Each receipt prints as PASS,
-FAIL or UNCONFIRMED, with its claim beside its evidence. Calls that write
-(Edit, Write, a heredoc into a file) never count as evidence, so copying
-evidence into notes doesn't verify it.
+UNRESOLVED, FAIL or UNCONFIRMED, with its claim beside its evidence. Once
+the refuters are done, `scripts/check-receipts.py --coverage receipts/`
+lists every high-stakes claim that no refuter receipt covers.
 
 ## Investigation Tools
 
@@ -434,8 +406,8 @@ spawn sub-agents to parallelize. Each sub-agent gets:
 - The visual-guide check: which of its docs earn a figure
 - Its markers to resolve, each with its stakes, and its receipts file
   (`receipts/{task}.jsonl`). Say that the lead will check every receipt
-  against the sub-agent's transcript after it returns, and paste the
-  receipt format and "How the checker matches" from Receipts above.
+  against the sub-agent's transcript after it returns. Paste the output
+  of `scripts/check-receipts.py --print-rules` verbatim.
 - That WebFetch is fine for skimming but never counts as receipt
   evidence: every page it cites must come from `fetch-source.py`
 
@@ -482,7 +454,9 @@ A marker deleted by a sub-agent stays deleted only after the lead:
    what they are.
 3. **Sends every `high` claim to a refuter**: a fresh sub-agent given the
    claim, its receipt and the sources, told to find the strongest reason
-   it is wrong and to write its own receipts. This is the only step that
+   it is wrong and to write a refuter receipt for every claim it attacks,
+   survivors included. Then run `--coverage`: a claim it lists was never
+   attacked, whatever the refuter's report says. This is the only step that
    catches a wrong inference from a source that was read correctly. A
    commit releases row locks, and a launch date is not a founding date.
    Skip it only for kinds of claim the documentation plan waives under

@@ -52,8 +52,9 @@ READ_SAVED = ("Read", {"file_path": "/repo/sources/example-com-docs-locks.txt"},
 WEBFETCH = ("WebFetch", {"url": "https://example.com/docs/locks", "prompt": "summarize"}, "Locks are held until commit.")
 
 
-def receipt(*evidence: dict) -> "cr.Receipt":
-    return cr.Receipt.from_json({"marker": "m", "claim": "a claim", "evidence": list(evidence)})
+def receipt(*evidence: dict, **fields) -> "cr.Receipt":
+    return cr.Receipt.from_json({"marker": "m", "claim": "a claim", "verdict": "verified",
+                                 "evidence": list(evidence), **fields})
 
 
 class CheckReceipt(unittest.TestCase):
@@ -336,7 +337,116 @@ class FetchSource(unittest.TestCase):
         self.assertEqual(cr.SAVED_LINE.findall(line), [("https://example.com/a", "sources/example-com-a.txt")])
 
 
+class Absence(unittest.TestCase):
+    """hits: 0 must come from a search that hides nothing."""
+
+    def test_search_commands_are_accepted(self):
+        for command in ("grep -rn foo python/", "rg -n foo", "git grep -n foo --", "git -C /repo grep foo",
+                        "git log --oneline -S foo", "git log --grep=abc1234", "find python -name '*foo*'",
+                        "grep -rn foo python/ | grep -v _test", "psql -tAc 'select count(*) from t'",
+                        "git branch -r --contains abc1234 | grep origin/main"):
+            with self.subTest(command=command):
+                self.assertIsNone(cr.absence_problem(command))
+
+    def test_non_searches_are_rejected(self):
+        for command in ("test -f python/foo.py", "ls python/foo.py", "cat python/foo.py",
+                        "git log --oneline -5", "git show abc1234", "psql -c 'select * from t'",
+                        "ls python/ | wc -l"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(cr.absence_problem(command))
+
+    def test_suppressed_output_is_rejected(self):
+        for command in ("grep -rn foo python/ 2>/dev/null", "grep -rn foo python/ >/dev/null",
+                        "grep -rn foo python/ || true", "grep -q foo python/x.py", "rg --quiet foo"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(cr.absence_problem(command))
+
+    def test_test_f_absence_is_rejected_when_parsed(self):
+        with self.assertRaises(ValueError):
+            receipt({"kind": "command", "source": "test -f python/foo.py", "hits": 0})
+
+    def test_a_count_of_zero_is_nothing_found(self):
+        count = ("Bash", {"command": "EVIDENCE=1 grep -rn foo python/ | wc -l"}, "0\n")
+        rec = receipt({"kind": "command", "source": "grep -rn foo python/ | wc -l", "hits": 0})
+        self.assertEqual(cr.check_receipt(rec, transcript(count))[0], "pass")
+
+    def test_a_zero_from_a_non_count_is_output(self):
+        zero = ("Bash", {"command": "EVIDENCE=1 grep -rn foo python/"}, "0\n")
+        rec = receipt({"kind": "command", "source": "grep -rn foo python/", "hits": 0})
+        self.assertEqual(cr.check_receipt(rec, transcript(zero))[0], "fail")
+
+    def test_high_stakes_absence_needs_two_searches(self):
+        one = ("Bash", {"command": "EVIDENCE=1 grep -rn foo python/"}, "")
+        two = ("Bash", {"command": "EVIDENCE=1 rg -n 'fo+' python/"}, "")
+        item = {"kind": "command", "source": "grep -rn foo python/", "hits": 0}
+        other = {"kind": "command", "source": "rg -n 'fo+' python/", "hits": 0}
+        self.assertEqual(cr.check_receipt(receipt(item, stakes="high"), transcript(one, two))[0], "fail")
+        self.assertEqual(cr.check_receipt(receipt(item, other, stakes="high"), transcript(one, two))[0], "pass")
+        self.assertEqual(cr.check_receipt(receipt(item, stakes="normal"), transcript(one))[0], "pass")
+
+
+class Unresolved(unittest.TestCase):
+    def test_unresolved_receipt_needs_no_evidence(self):
+        rec = receipt(verdict="unresolved")
+        self.assertEqual(cr.check_receipt(rec, transcript(READ_VALUES))[0], "unresolved")
+
+    def test_verified_receipt_still_needs_evidence(self):
+        self.assertEqual(cr.check_receipt(receipt(), transcript(READ_VALUES))[0], "fail")
+
+    def test_unresolved_with_evidence_is_checked(self):
+        rec = receipt({"kind": "file", "source": "nowhere.md", "quote": "x"}, verdict="unresolved")
+        self.assertEqual(cr.check_receipt(rec, transcript(READ_VALUES))[0], "fail")
+
+
+class Coverage(unittest.TestCase):
+    def test_lists_high_stakes_claims_no_refuter_attacked(self):
+        receipts = [
+            receipt(marker="a", stakes="high"),
+            receipt(marker="b", stakes="high", verdict="disproved"),
+            receipt(marker="c", stakes="normal"),
+            receipt(marker="d", stakes="high", verdict="unresolved"),
+            receipt(marker="a", stakes="high", role="refuter"),
+        ]
+        self.assertEqual([r.marker for r in cr.uncovered(receipts)], ["b"])
+
+    def test_a_refuter_receipt_names_its_marker(self):
+        with self.assertRaises(ValueError):
+            cr.Receipt.from_json({"claim": "c", "verdict": "verified", "role": "refuter"}, 1)
+
+
+class Preflight(unittest.TestCase):
+    def test_lists_every_format_error(self):
+        lines = [
+            '{"claim": "ok", "verdict": "verified"}',
+            '{"claim": "c", "verdict": "probably"}',
+            'not json',
+            '{"claim": "c", "verdict": "verified", "evidence": [{"kind": "command", "source": "test -f x", "hits": 0}]}',
+        ]
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
+            f.write("\n".join(lines))
+        errors = cr.preflight(Path(f.name))
+        self.assertEqual([e.split(":")[0] for e in errors], ["line 2", "line 3", "line 4"])
+
+
+class Rules(unittest.TestCase):
+    def test_rules_name_every_constant_they_describe(self):
+        rules = cr.rules_text()
+        for word in (*cr.VERDICTS, *cr.ROLES, *cr.STAKES, *cr.KINDS, *cr.SEARCH_PROGRAMS, cr.EVIDENCE_PREFIX.strip()):
+            with self.subTest(word=word):
+                self.assertIn(word, rules)
+
+
 class Validate(unittest.TestCase):
+    def test_rejects_unknown_verdict(self):
+        with self.assertRaises(ValueError):
+            receipt(verdict="probably")
+
+    def test_rejects_unknown_role_and_stakes(self):
+        with self.assertRaises(ValueError):
+            receipt(role="judge")
+        with self.assertRaises(ValueError):
+            receipt(stakes="medium")
+
     def test_rejects_unknown_kind(self):
         with self.assertRaises(ValueError):
             receipt({"kind": "quote", "source": "x"})
@@ -355,13 +465,13 @@ class Validate(unittest.TestCase):
 
     def test_rejects_missing_claim(self):
         with self.assertRaises(ValueError):
-            cr.Receipt.from_json({"evidence": []}, 1)
+            cr.Receipt.from_json({"verdict": "verified", "evidence": []}, 1)
 
     def test_rejects_unknown_keys(self):
         with self.assertRaises(ValueError):
             receipt({"kind": "file", "source": "x", "qoute": "typo"})
         with self.assertRaises(ValueError):
-            cr.Receipt.from_json({"claim": "c", "evidance": []}, 1)
+            cr.Receipt.from_json({"claim": "c", "verdict": "verified", "evidance": []}, 1)
 
 
 if __name__ == "__main__":
