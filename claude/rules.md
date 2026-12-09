@@ -8,9 +8,10 @@ imports skip `.mdc` files. To add a rule, add a symlink and an `@` line.
 Left out on purpose:
 
 - `available-skills.mdc`: Claude Code lists installed skills itself.
-- `memory.mdc`: Claude Code gets the `mem` instructions from the SessionStart
-  hook (`claude/hooks/mem-session-start.py`), which re-states them after
-  `/clear` and compaction, and adds the auto-memory override.
+- `memory.mdc`: Claude Code gets the `mem` instructions from
+  `claude/hooks/mem-session-start.md`, which a SessionStart hook injects. It
+  re-states them after `/clear` and compaction, and adds the auto-memory
+  override.
 - `agent-dash.mdc`: written for Cursor's CLI (AskQuestion, shell
   descriptions). Add it here once agent-dash reads Claude Code sessions.
 
