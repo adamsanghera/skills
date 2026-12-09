@@ -88,8 +88,8 @@ checker get stricter while agents fail less.
 
 ## Design
 
-TODO(author:design-review) This is a draft. Each item below is a
-candidate PR, ranked by what it would have saved in the run.
+Decided 2026-12-09 (Adam: "that sgtm let's build it"). Items are ranked
+by what each would have saved in the run.
 
 1. **Cite line ranges, and let the checker extract the text.** A file item gives
    `"lines": "330-334"` instead of a quote. The checker finds a Read, Grep
@@ -169,9 +169,10 @@ scrubbing, and a fresh-eyes agent reviews the scrubbed cases for leaks.
 
 ## Feature flags
 
-None. Receipts are a skill convention, and old receipt files keep the
-v1 format until a tree's next pass. TODO(author:v1-compat) Decide whether
-the checker keeps accepting v1 quotes during the switch.
+None, and no v1 compatibility (Adam, 2026-12-09: "no feature flags.
+force agents to switch over"). Once line ranges and the wrapper land, the
+checker rejects `quote` and `EVIDENCE=1` receipts with an error that
+names the replacement. A tree with v1 receipts re-verifies in v2.
 
 ## Observability
 
@@ -181,11 +182,11 @@ appended to the tree's `scratch.md`. The run above is the baseline.
 ## PR stack
 
 1. Eval: lorem-ipsumed cases from this run (private, no repo change).
-2. Checker: `hits: 0` search rule, tool evidence, `--print-rules`,
-   `--preflight`, refuter coverage, unresolved receipts (items 3, 4, 5, 6,
-   10).
-3. Checker and skill: line-range citations and the evidence wrapper
-   (items 1, 2). Replaces `EVIDENCE=1`.
+2. Checker: `hits: 0` search rule, `--print-rules`, `--preflight`,
+   refuter coverage, unresolved receipts (items 3, 5, 6, 10).
+3. Checker and skill: line-range citations, the evidence wrapper and tool
+   evidence (items 1, 2, 4). Replaces `quote` and `EVIDENCE=1`. Tool
+   evidence lands here so it cites line ranges from the start.
 4. Skill and template: recorded methods, and the disproved-number rule
    (item 7).
 5. Checker: edits against receipts (item 8).
