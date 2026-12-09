@@ -16,8 +16,7 @@ Everything that instruction would have saved goes to `mem` instead:
   write it with `mem add` instead, and say so.
 
 Hooks back this up. A `SessionStart` hook re-states the loop, and fires again
-after `/clear` and compaction. A `PreCompact` hook keeps unrated pages and
-unsaved learnings in the summary. A `Stop` hook nudges you, at most once an
+after `/clear` and compaction. A `Stop` hook nudges you, at most once an
 hour, when a long stretch of work has passed with no `mem feedback` or
 `mem add`. When the Stop hook nudges and nothing qualifies, say
 "mem: nothing to save" and finish the turn as planned.
