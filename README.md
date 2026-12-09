@@ -14,7 +14,7 @@ requests (`gh stack`).
 | Path | What it is |
 |---|---|
 | `rules/*.mdc` | Always-on Cursor rules (personality, coding style, spec workflow, work plans, workflow discipline, memory, agent-dash, skills index) |
-| `skills/` | Agent skills: planning (`create-spec`, `implement-spec`, `scaffold-docs`, `update-spec`), git (`stacked-prs`, `gh-comments`), docs (`legible-prose`, `atlas` (experimental)), memory (`memory`, `mem-consolidate`), voice (`emulating-adam`). Local diff and doc review is galley's `galley` skill, which lives in the galley repo |
+| `skills/` | Agent skills: planning (`create-spec`, `implement-spec`, `scaffold-docs`, `update-spec`), git (`stacked-prs`, `gh-comments`), shipping (`close-the-loop`, with per-company adapters kept in `~/.config/close-the-loop/`), docs (`legible-prose`, `atlas` (experimental)), memory (`memory`, `mem-consolidate`), voice (`emulating-adam`). Local diff and doc review is galley's `galley` skill, which lives in the galley repo |
 | `pi/AGENTS.md` | Standing instructions Pi injects every session. Points at the shared rules and skips Cursor's dashboard protocol |
 | `CLAUDE.md` | Imports `AGENTS.md` so Claude Code sees the repo-editing guidance |
 | `claude/rules.md` | Claude Code entry point: `@`-imports the shared rules through `.md` symlinks in `claude/rules/` |

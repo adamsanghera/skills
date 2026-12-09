@@ -1,0 +1,4 @@
+# Copy to ~/.config/close-the-loop/registry.toml and copy this folder beside it.
+[[adapter]]
+match = "github.com/acme/*"
+use = "acme"

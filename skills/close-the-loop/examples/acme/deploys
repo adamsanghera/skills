@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Deploys for Acme: a release API lists each service's deployed commit.
+
+ACME_RELEASES_JSON (a file) stands in for the API so the example runs anywhere;
+a real adapter would fetch https://releases.example.com/api/latest instead.
+"""
+import json
+import os
+import subprocess
+import sys
+
+YES, NOT_YET, USAGE, UNKNOWN = 0, 1, 2, 3
+SHOWN = 10
+
+
+def latest() -> dict[str, str]:
+    with open(os.environ["ACME_RELEASES_JSON"]) as f:
+        return {r["service"]: r["commit"] for r in json.load(f)}
+
+
+def contains(deployed: str, sha: str) -> bool | None:
+    """True if `deployed` has `sha` in its history; None if git can't tell."""
+    r = subprocess.run(["git", "merge-base", "--is-ancestor", sha, deployed], capture_output=True)
+    return {0: True, 1: False}.get(r.returncode)
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["describe"]:
+        print("contains read contains <sha> [--service a,b]")
+        print("latest read latest <service>")
+        return YES
+    try:
+        releases = latest()
+    except (OSError, KeyError, ValueError) as e:
+        print(f"unknown: release API unreadable ({type(e).__name__})")
+        return UNKNOWN
+    if argv[:1] == ["latest"] and len(argv) == 2:
+        print(f"{argv[1]} {releases.get(argv[1], 'not deployed')[:12]}")
+        return YES
+    if argv[:1] != ["contains"] or len(argv) < 2:
+        print("usage: deploys contains <sha> [--service a,b] | latest <service>", file=sys.stderr)
+        return USAGE
+    sha, wanted = argv[1], None
+    if "--service" in argv:
+        wanted = set(argv[argv.index("--service") + 1].split(","))
+    checked = {s: contains(c, sha) for s, c in releases.items() if wanted is None or s in wanted}
+    missing = sorted(s for s, ok in checked.items() if ok is False)
+    unknown = sorted(s for s, ok in checked.items() if ok is None)
+    absent = sorted((wanted or set()) - set(releases))
+    print(f"contains {sum(1 for ok in checked.values() if ok)}/{len(checked)} "
+          f"missing {len(missing)} unknown {len(unknown)}" + (f" never-deployed {len(absent)}" if absent else ""))
+    for label, names in (("missing", missing), ("unknown", unknown), ("never-deployed", absent)):
+        if names:
+            more = f" (+{len(names) - SHOWN})" if len(names) > SHOWN else ""
+            print(f"{label}: {', '.join(names[:SHOWN])}{more}")
+    print("source: release API (records deploys made with the release tool)")
+    if absent or unknown:
+        return UNKNOWN
+    return YES if not missing else NOT_YET
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

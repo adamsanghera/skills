@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Flags for Acme: rows in a `feature_flag` table, read through the agent's database MCP tool."""
+import json
+import os
+import re
+import sys
+import tempfile
+
+YES, USAGE, HUMAN, DELEGATE = 0, 2, 4, 5
+KEY = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["describe"]:
+        print("get read get <key>")
+        print("set human set <key> <value>")
+        return YES
+    if len(argv) < 2 or not KEY.match(argv[1]):
+        print("usage: flags get <key> | set <key> <value>  (key: letters, digits, _ . -)", file=sys.stderr)
+        return USAGE
+    key = argv[1]
+    if argv[0] == "get":
+        args = {"sql": f"SELECT key, enabled, updated_at FROM feature_flag WHERE key = '{key}'"}
+        fd, path = tempfile.mkstemp(prefix=f"ctl-flags-{key}-", suffix=".json")
+        with os.fdopen(fd, "w") as f:
+            json.dump(args, f)
+        print(f"delegate mcp acme-db__query {path}")
+        print("no row = the flag doesn't exist = off; the flag is global")
+        return DELEGATE
+    if argv[0] == "set" and len(argv) == 3:
+        print(f"Set {key} = {argv[2]} in the Acme admin console: Settings > Feature flags > {key}.")
+        print("It's global and takes effect within a minute.")
+        return HUMAN
+    print("usage: flags get <key> | set <key> <value>", file=sys.stderr)
+    return USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

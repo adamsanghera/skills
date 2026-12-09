@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Run a close-the-loop adapter for the repo you're in. See ../SKILL.md.
+
+Adapters live outside every repo, under $CLOSE_THE_LOOP_HOME (default
+~/.config/close-the-loop). registry.toml there maps a repo's origin to a
+folder of adapters, one executable per verb:
+
+    [[adapter]]
+    match = "github.com/acme/*"      # fnmatch glob on host/owner/repo
+    use = "acme"                     # folder under CLOSE_THE_LOOP_HOME
+
+The first matching entry wins.
+
+    ctl which                        # which adapter folder serves this repo
+    ctl doctor                       # check every verb's adapter answers `describe`
+    ctl <verb> <sub> [args...]       # run one adapter subcommand
+    ctl wait [--interval S] [--timeout S] <verb> <sub> [args...]
+                                     # rerun until it exits 0; print only the last result
+
+ctl enforces the parts of the contract the agent must not have to trust:
+write subcommands need --yes, and output is cut to MAX_LINES lines unless
+--all is passed, so one call can't flood the context.
+"""
+
+import fnmatch
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+VERBS = ("build", "deploys", "flags", "rollout")
+KINDS = ("read", "write", "human")
+MAX_LINES = 40
+DEFAULT_INTERVAL_SECONDS = 300
+DEFAULT_TIMEOUT_SECONDS = 4 * 3600
+
+# Exit codes every adapter uses. If you change one, change reference/contract.md too.
+YES, NOT_YET, USAGE, UNKNOWN, HUMAN, DELEGATE = 0, 1, 2, 3, 4, 5
+# A wait stops on any of these: polling again can't change the answer.
+FINAL = {YES, USAGE, HUMAN, DELEGATE}
+
+
+def home() -> Path:
+    return Path(os.environ.get("CLOSE_THE_LOOP_HOME", Path.home() / ".config" / "close-the-loop"))
+
+
+def normalize_origin(url: str) -> str:
+    """git@host:owner/repo.git and https://host/owner/repo both become host/owner/repo."""
+    url = url.strip()
+    url = re.sub(r"^[a-z+]+://", "", url)
+    url = re.sub(r"^[^@/]+@", "", url)
+    url = url.replace(":", "/", 1) if "/" not in url.split(":", 1)[0] else url
+    return url.removesuffix(".git").rstrip("/")
+
+
+def repo_origin(cwd: Path) -> str | None:
+    r = subprocess.run(["git", "-C", str(cwd), "remote", "get-url", "origin"], capture_output=True, text=True)
+    return normalize_origin(r.stdout) if r.returncode == 0 else None
+
+
+def resolve(origin: str | None) -> Path:
+    """The adapter folder for `origin`. Exits with USAGE when nothing matches."""
+    registry = home() / "registry.toml"
+    if origin is None:
+        sys.exit("ctl: not in a git repo with an origin, so no adapter applies")
+    if not registry.exists():
+        sys.exit(f"ctl: no registry at {registry}; see the close-the-loop skill to add one")
+    entries = tomllib.loads(registry.read_text()).get("adapter", [])
+    for entry in entries:
+        if fnmatch.fnmatch(origin, entry["match"]):
+            folder = home() / entry["use"]
+            if not folder.is_dir():
+                sys.exit(f"ctl: registry maps {origin} to {folder}, which doesn't exist")
+            return folder
+    sys.exit(f"ctl: no adapter in {registry} matches {origin}")
+
+
+def describe(adapter: Path) -> dict[str, tuple[str, str]]:
+    """Parse `<adapter> describe`: one line per subcommand, `<sub> <kind> <usage>`."""
+    r = subprocess.run([str(adapter), "describe"], capture_output=True, text=True, timeout=30)
+    if r.returncode != 0:
+        raise ValueError(f"`{adapter.name} describe` exited {r.returncode}: {r.stderr.strip()[:200]}")
+    subs = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(maxsplit=2)
+        if not parts:
+            continue
+        if len(parts) < 2 or parts[1] not in KINDS:
+            raise ValueError(f"bad describe line from {adapter.name}: {line!r}")
+        subs[parts[0]] = (parts[1], parts[2] if len(parts) > 2 else "")
+    return subs
+
+
+def truncate(text: str, show_all: bool) -> str:
+    lines = text.rstrip("\n").splitlines()
+    if show_all or len(lines) <= MAX_LINES:
+        return "\n".join(lines)
+    return "\n".join(lines[:MAX_LINES] + [f"... {len(lines) - MAX_LINES} more lines (pass --all to see them)"])
+
+
+def run(folder: Path, verb: str, sub: str, args: list[str], env: dict[str, str]) -> tuple[int, str]:
+    """Run one subcommand after the write gate. Returns (exit code, output)."""
+    adapter = folder / verb
+    if verb not in VERBS:
+        return USAGE, f"ctl: unknown verb {verb!r}; verbs are {', '.join(VERBS)}"
+    if not os.access(adapter, os.X_OK):
+        return USAGE, f"ctl: {folder.name} has no executable {verb} adapter"
+    try:
+        subs = describe(adapter)
+    except (ValueError, subprocess.TimeoutExpired) as e:
+        return UNKNOWN, f"ctl: {e}"
+    if sub not in subs:
+        return USAGE, f"ctl: {verb} has no {sub!r}; it has: " + ", ".join(f"{s} ({k})" for s, (k, _) in subs.items())
+    kind, usage = subs[sub]
+    if kind == "write" and "--yes" not in args:
+        return HUMAN, (f"ctl: `{verb} {sub}` changes something outside this machine ({usage}).\n"
+                       f"Ask the user, then rerun with --yes.")
+    r = subprocess.run([str(adapter), sub, *args], capture_output=True, text=True, env=env)
+    out = r.stdout if r.returncode != USAGE else (r.stdout + r.stderr)
+    return r.returncode, truncate(out, "--all" in args)
+
+
+def cmd_which(origin: str | None) -> int:
+    folder = resolve(origin)
+    verbs = [v for v in VERBS if os.access(folder / v, os.X_OK)]
+    print(f"{origin} -> {folder} ({', '.join(verbs) or 'no verbs'})")
+    return YES
+
+
+def cmd_doctor(origin: str | None) -> int:
+    folder = resolve(origin)
+    ok = True
+    for verb in VERBS:
+        adapter = folder / verb
+        if not adapter.exists():
+            print(f"{verb}: missing")
+            continue
+        if not os.access(adapter, os.X_OK):
+            print(f"{verb}: not executable (chmod +x {adapter})")
+            ok = False
+            continue
+        try:
+            subs = describe(adapter)
+        except (ValueError, subprocess.TimeoutExpired) as e:
+            print(f"{verb}: {e}")
+            ok = False
+            continue
+        notes = "notes" if (folder / f"{verb}.md").exists() else "no notes"
+        print(f"{verb}: " + ", ".join(f"{s} ({k})" for s, (k, _) in subs.items()) + f"; {notes}")
+    return YES if ok else UNKNOWN
+
+
+def cmd_wait(argv: list[str], folder: Path, env: dict[str, str]) -> int:
+    interval, timeout = DEFAULT_INTERVAL_SECONDS, DEFAULT_TIMEOUT_SECONDS
+    while argv and argv[0] in ("--interval", "--timeout"):
+        flag, value = argv[0], int(argv[1])
+        argv = argv[2:]
+        if flag == "--interval":
+            interval = value
+        else:
+            timeout = value
+    if len(argv) < 2:
+        print("usage: ctl wait [--interval S] [--timeout S] <verb> <sub> [args...]")
+        return USAGE
+    verb, sub, args = argv[0], argv[1], argv[2:]
+    started, polls = time.monotonic(), 0
+    while True:
+        code, out = run(folder, verb, sub, args, env)
+        polls += 1
+        waited = int(time.monotonic() - started)
+        if code in FINAL or waited + interval > timeout:
+            if out:
+                print(out)
+            state = "done" if code == YES else ("timed out" if code not in FINAL else "stopped")
+            print(f"ctl wait: {state} after {waited}s, {polls} polls (exit {code})")
+            return code
+        time.sleep(interval)
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return USAGE
+    cwd = Path.cwd()
+    origin = repo_origin(cwd)
+    if argv[0] == "which":
+        return cmd_which(origin)
+    if argv[0] == "doctor":
+        return cmd_doctor(origin)
+    folder = resolve(origin)
+    toplevel = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
+    env = {**os.environ, "CTL_ORIGIN": origin or "", "CTL_REPO_ROOT": toplevel, "CTL_ADAPTER_DIR": str(folder)}
+    if argv[0] == "wait":
+        return cmd_wait(argv[1:], folder, env)
+    if len(argv) < 2:
+        print(f"usage: ctl <verb> <sub> [args...]; verbs: {', '.join(VERBS)}")
+        return USAGE
+    code, out = run(folder, argv[0], argv[1], argv[2:], env)
+    if out:
+        print(out)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
