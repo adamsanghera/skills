@@ -49,7 +49,7 @@ docs/{project}/
 ├── appendix-data-sources.md
 ├── figures/                        # SVG visual guides, named {doc-stem}-{what}.svg
 ├── receipts/                       # {task}.jsonl per sub-agent task, lead.jsonl (see Receipts)
-├── sources/                        # web pages saved by fetch-source.py, for receipts to quote
+├── sources/                        # web pages saved by fetch-source.py, for receipts to cite
 │
 ├── {N}0-{series-name}.md          # Series index (every series gets one)
 ├── {N}1-{topic}.md                # Topic docs within the series
@@ -193,14 +193,14 @@ and counts open ones; run it before any "no open markers" claim.
 ## Receipts
 
 Whoever verifies a claim or resolves a marker, sub-agent or lead, writes a
-receipt for it: one JSON line naming the evidence and quoting it. A script
-then checks each receipt against the transcript of the agent that wrote
-it. This exists because agents report checks they never ran, cite docs
+receipt for it: one JSON line that points at its evidence. A script then
+checks each receipt against the transcript of the agent that wrote it, and
+prints the cited lines, copied out of the transcript, beside the claim. This exists because agents report checks they never ran, cite docs
 they never opened, and quote pages that don't say it, and their final
 reports read the same either way.
 
 ```json
-{"marker": "peak-overlap", "claim": "Peaks above maxReplicas come from rollout overlap.", "verdict": "verified", "stakes": "high", "evidence": [{"kind": "file", "source": "orders-worker/values.yaml", "quote": "autoscaling:\n  minReplicas: 4\n  maxReplicas: 40\nstrategy:\n  rollingUpdate:\n    maxSurge: 50%"}, {"kind": "command", "source": "git log -S maxSurge -- orders-worker/", "quote": "a1b2c3d raise maxSurge to 50% for faster rollouts"}, {"kind": "command", "source": "grep -rn replicas orders-worker/hpa-overrides/", "hits": 0}]}
+{"marker": "peak-overlap", "claim": "Peaks above maxReplicas come from rollout overlap.", "verdict": "verified", "stakes": "high", "evidence": [{"kind": "file", "source": "orders-worker/values.yaml", "lines": "12-17"}, {"kind": "command", "capture": "c-3f9a2b", "lines": "1"}, {"kind": "command", "capture": "c-77d01e", "hits": 0}, {"kind": "command", "capture": "c-9b44c2", "hits": 0}]}
 ```
 
 The format, and every rule the checker applies, live in the checker:
@@ -211,17 +211,24 @@ from what gets checked. They come down to these points:
 - `claim` is the claim exactly as the doc states it, and `verdict` is
   `verified`, `disproved` (the doc was corrected) or `unresolved` (the
   marker stays). An unresolved receipt needs no evidence.
-- Every evidence item quotes, verbatim, what its file, URL or command
-  returned. A path alone proves only that the agent touched the file.
+- Evidence is cited, never copied: a file or saved page with a line range,
+  a command's capture with a line range of its numbered output, or a tool
+  call by name and arguments. The checker reads those lines back out of the
+  transcript, so no text the agent typed reaches the reader, and a
+  fabricated or trimmed quote can't exist. One citation covers at most 80
+  lines.
 - A claim of absence gives `"hits": 0` from a real search that hides
   nothing. A high-stakes absence needs two searches with different
   patterns.
-- Bash evidence is marked: the command starts with `EVIDENCE=1 `. The
-  checker ignores unmarked Bash calls and every call that writes a file.
+- Commands run through `scripts/evidence --cwd <abs dir> -- <command>`,
+  alone, with no `cd` before it and no pipe after it. It numbers the
+  output and prints a capture ID. It keeps no shared state, so many agents
+  can run it at once. The checker ignores every other Bash call, and every
+  call that writes a file.
 - WebFetch is fine for skimming, but never receipt evidence: it returns a
   model's summary. Fetch every page a receipt will cite with
-  `scripts/fetch-source.py <url>`, which saves its text to `sources/`.
-  Delete saved pages the docs don't end up citing.
+  `scripts/fetch-source.py <url> --dir sources/`, which saves its text, and
+  read the saved file. Delete saved pages the docs don't end up citing.
 - Refuters write receipts too, with `"role": "refuter"`: one for every
   claim they attack, including the ones that survive.
 - Agents run `scripts/check-receipts.py --preflight <file>` before they
@@ -448,8 +455,8 @@ A marker deleted by a sub-agent stays deleted only after the lead:
    `galley docs comments add <doc> --quote "<claim text>" -m "<checker output>"`.
    One retry only: more would reward receipts that pass over checks that
    were done.
-2. **Reads each claim beside its quote.** The checker prints them
-   together. Ask whether the quote supports *this* claim, not a
+2. **Reads each claim beside its evidence.** The checker prints the cited
+   lines under the claim. Ask whether they support *this* claim, not a
    neighbouring one: confirming the numbers doesn't confirm why they are
    what they are.
 3. **Sends every `high` claim to a refuter**: a fresh sub-agent given the

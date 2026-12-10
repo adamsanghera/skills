@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Run one command whose output a receipt will cite, and number its output.
+
+    evidence --cwd /abs/dir -- grep -rn foo python/
+    evidence --cwd /abs/dir -- 'grep -rn foo python/ | grep -v _test'
+
+Prints a header (capture ID, working directory, command, exit code), then
+the command's output with stderr merged in, one numbered line at a time.
+A receipt cites {"kind": "command", "capture": "<id>", "lines": "3-5"},
+and check-receipts.py reads those lines back out of the transcript.
+
+One argument after -- runs under `bash -o pipefail -c`, so a pipeline must
+be quoted as a single argument. Several arguments run as a plain argv.
+
+Many agents run this at once, so it keeps no shared state: the capture ID
+is random per call (it only has to be unique within one transcript), it
+writes no files, and --cwd replaces any `cd`. The transcript is the only
+record the checker trusts.
+
+It refuses commands that hide output or errors (>/dev/null, 2>/dev/null,
+|| true, -q), and commands that only print text they were given (echo,
+printf, a heredoc), since their "output" proves nothing. Output past
+MAX_LINES is cut, with a note to narrow the command.
+
+Exits 0 once it has run the command, whatever the command's own status
+(that is in the header), so the Bash tool doesn't mark the call as an
+error. Exits 2 when it refuses.
+"""
+
+import argparse
+import os
+import re
+import secrets
+import shlex
+import subprocess
+import sys
+
+MAX_LINES = 400
+# check-receipts.py parses this header; change both together.
+HEADER = "capture {id}\ncwd {cwd}\ncommand {command}\nexit {exit}\n---"
+SUPPRESSION = re.compile(r">\s*/dev/null|&>|\|\|\s*(true|:)|;\s*true\b|\s(-q|--quiet|--silent|--no-messages)\b")
+PRINTS_ITS_INPUT = re.compile(r"^\s*(echo|printf|cat\s*<<|yes)\b|<<")
+
+
+def refusal(command: str) -> str | None:
+    if SUPPRESSION.search(command):
+        return "it hides output or errors; drop the redirect, || true or -q"
+    if PRINTS_ITS_INPUT.search(command):
+        return "it only prints text it was given, which proves nothing"
+    return None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--cwd", required=True, help="absolute working directory")
+    ap.add_argument("argv", nargs=argparse.REMAINDER, help="-- then the command")
+    args = ap.parse_args()
+    argv = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+    if not argv:
+        ap.error("give the command after --")
+    if not os.path.isabs(args.cwd) or not os.path.isdir(args.cwd):
+        ap.error(f"--cwd must be an absolute directory, got {args.cwd!r}")
+
+    command = argv[0] if len(argv) == 1 else shlex.join(argv)
+    why = refusal(command)
+    if why:
+        print(f"evidence: refusing {command!r}: {why}", file=sys.stderr)
+        return 2
+    run = ["bash", "-o", "pipefail", "-c", command] if len(argv) == 1 else argv
+    proc = subprocess.run(run, cwd=args.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    lines = proc.stdout.decode("utf-8", errors="replace").splitlines()
+
+    print(HEADER.format(id="c-" + secrets.token_hex(3), cwd=args.cwd, command=command, exit=proc.returncode))
+    for n, line in enumerate(lines[:MAX_LINES], 1):
+        print(f"{n:6}\t{line}")
+    if len(lines) > MAX_LINES:
+        print(f"(output cut at {MAX_LINES} of {len(lines)} lines; narrow the command to cite the rest)")
+    elif not lines:
+        print("(no output)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

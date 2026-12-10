@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Fetch a web page as plain text into the tree, so a receipt can quote it.
+"""Fetch a web page as plain text into the tree, so a receipt can cite it.
 
 Use this instead of WebFetch for any page a receipt will cite. WebFetch
-hands back a model's summary, so a "quote" from it may be a paraphrase.
-This saves the page's own text to a file and prints only where it went.
-Read or grep the file, then quote what those calls return. In the
-receipt, cite the page as {"kind": "url", "source": <url>, "quote": ...};
-check-receipts.py follows the URL to the saved file.
+hands back a model's summary, not the page. This saves the page's own text
+to a file and prints only where it went. Read the file, then cite the page
+as {"kind": "url", "source": <url>, "lines": "12-15"}, using the line
+numbers Read showed; check-receipts.py follows the URL to the saved file
+and reads those lines back.
 
 HTML becomes text: scripts, styles and markup dropped, one line per block
 element. Other text types are saved as they are. Delete saved files the

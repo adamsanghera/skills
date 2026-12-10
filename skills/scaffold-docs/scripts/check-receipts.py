@@ -7,47 +7,46 @@ resolved:
 
     {"marker": "peak-overlap", "claim": "...", "verdict": "verified",
      "stakes": "high", "role": "verifier",
-     "evidence": [{"kind": "file", "source": "orders-worker/values.yaml",
-                   "quote": "maxReplicas: 40"}]}
+     "evidence": [{"kind": "file", "source": "orders-worker/values.yaml", "lines": "2-4"},
+                  {"kind": "command", "capture": "c-3f9a2b", "lines": "1"}]}
 
-Each evidence item names a source and quotes what it returned:
+Agents cite where evidence is, never copy it: the checker reads the cited
+lines back out of the transcript and prints them beside the claim, so a
+citation can't be mistyped or stitched together, and the lead reads the
+checker's copy. Each evidence item is one of:
 
-  file     a Read or Grep call, or a marked Bash call, whose input
-           contains every segment of the path
-  url      fetch-source.py saved it to a file; the quote must come from a
-           call that read or searched that file
-  command  a Bash call that is exactly EVIDENCE_PREFIX + the command
-  quote    required; appears verbatim (same case, same whitespace) in
-           the result of a call that matched the item's source
-  hits     instead of a quote, for a search that found nothing: 0. The
-           command must be a search that hides nothing, and its result
-           empty (or 0 for a count). A high-stakes absence needs two.
+  file     `source` path and `lines`: a Read or Grep call of that file
+           returned those lines
+  url      `source` URL and `lines`: fetch-source.py saved the page, and a
+           Read or Grep call of the saved file returned those lines
+  command  `capture` and `lines` (or "hits": 0): a call of scripts/evidence
+           printed that capture, and these lines of its numbered output
+  tool     `tool`, optional `args`, optional `lines`: a call of that tool
+           whose input includes `args`; the checker prints its result (or
+           those lines of it, counting from 1)
 
-An unresolved receipt (the marker stays) needs no evidence and reports
-as UNRESOLVED. Refuters write receipts with "role": "refuter", one per
-claim they attack, and --coverage lists high-stakes claims without one.
+No agent-typed text reaches the reader: every quote is the checker's own
+copy of whole lines, so a fabricated or trimmed quote can't exist.
 
-Quotes are required because a bare path only shows the agent touched a
-file (an `ls` names it), not that the file says what the claim needs.
-Quotes are for the checker, not a person, so copy the text exactly as
-the file holds it. Read's line-number prefixes are the one thing removed
-before matching; they are Read's, not the file's.
+Bash calls count only through scripts/evidence, which numbers its output
+and names the command it ran. A capture counts only when the Bash call was
+the wrapper alone, unpiped and unchained, and its header names the command
+the wrapper was given. Calls that write (Edit, Write, a heredoc into a
+file) never count, and a file the agent wrote itself is not evidence.
 
-Bash calls count only when marked: the agent starts any command it will
-cite with "EVIDENCE=1 ". The assignment does nothing at runtime; it lets
-the checker match commands exactly and ignore every unmarked Bash call,
-such as a script that writes notes. Calls that write (Edit, Write, a
-Bash heredoc into a file) never count, marked or not. Agents copy
-their evidence into notes, so counting writes would let a receipt verify
-itself. A receipt with no evidence fails: there is nothing to check.
+"hits": 0 claims a search found nothing: the capture's command must be a
+search that hides nothing, and its output empty (or 0 for a count). A
+high-stakes absence needs two such searches. An unresolved receipt (the
+marker stays) needs no evidence and reports as UNRESOLVED. Refuters write
+receipts with "role": "refuter", one per claim they attack, and
+--coverage lists high-stakes claims without one.
 
 WebFetch returns a model's summary of the page, not its text, so a URL
-cited from a WebFetch is UNCONFIRMED, never a pass: fetch it again with
-fetch-source.py.
+fetched only by WebFetch is UNCONFIRMED, never a pass.
 
-Output puts each claim beside its evidence, for the lead's side-by-side
-read. Exit 0 when every receipt passes or is unresolved, 1 when any fails
-or is unconfirmed, 2 on bad input.
+Output puts each claim beside the checker's copy of its evidence, for the
+lead's side-by-side read. Exit 0 when every receipt passes or is
+unresolved, 1 when any fails or is unconfirmed, 2 on bad input.
 
     check-receipts.py receipts.jsonl --agent <agentId>   # a sub-agent's
     check-receipts.py receipts.jsonl --lead              # this session's
@@ -62,25 +61,33 @@ import dataclasses
 import json
 import os
 import re
+import shlex
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 PROJECTS = Path.home() / ".claude" / "projects"
 WRITE_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
-READ_LINE_NUMBER = re.compile(r"^\s*\d+\t", re.M)
+FILE_TOOLS = {"Read", "Grep"}
 # Text the harness adds to a tool result; none of it is the command's output.
 HARNESS_NOISE = re.compile(r"<system-reminder>.*?</system-reminder>|\(Bash completed with no output\)", re.S)
 HEREDOC = re.compile(r"<<-?\s*['\"]?\w+")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*[^\s&>]|\btee\b")
-EVIDENCE_PREFIX = "EVIDENCE=1 "
-FILE_TOOLS = {"Read", "Grep"}
+REDIRECT_TARGET = re.compile(r"(?<![0-9&])>>?\s*['\"]?([^\s'\"&>]+)|\btee\s+(?:-a\s+)?['\"]?([^\s'\"]+)")
+READ_LINE = re.compile(r"^\s*(\d+)\t(.*)$")
+GREP_LINE = re.compile(r"^(.+?):(\d+):(.*)$")
+# scripts/evidence prints this header; change both together.
+CAPTURE_HEADER = re.compile(r"^capture (c-[0-9a-f]+)\ncwd (.*)\ncommand (.*)\nexit (-?\d+)\n---\n", re.M)
+WRAPPER_NAME = "evidence"
 # fetch-source.py prints this; change both together.
 SAVED_LINE = re.compile(r"^saved (\S+) to (\S+)", re.M)
-KINDS = {"file", "url", "command"}
+FETCH_SOURCE = "fetch-source.py"
+
+KINDS = ("file", "url", "command", "tool")
 VERDICTS = ("verified", "disproved", "unresolved")
 ROLES = ("verifier", "refuter")
 STAKES = ("high", "normal")
+MAX_SPAN = 80  # lines one citation may cover, so a huge range can't stand in for a bare path
 STATUSES = ["pass", "unconfirmed", "fail"]  # best to worst, for one evidence item
 # A receipt is also "unresolved" when it claims nothing (see check_receipt).
 OK_STATUSES = {"pass", "unresolved"}
@@ -90,6 +97,19 @@ GIT_LOG_SEARCH = re.compile(r"\s(-S|-G|--grep)")
 SQL_COUNT = re.compile(r"(?i)\bcount\s*\(")
 COUNTING = re.compile(r"(?i)\bwc\s+-l\b|\bcount\s*\(|\s-c\b")
 SUPPRESSION = re.compile(r">\s*/dev/null|&>|\|\|\s*(true|:)|;\s*true\b|\s(-q|--quiet|--silent|--no-messages)\b")
+
+# What each kind of evidence item carries. hits replaces lines for a command.
+REQUIRED = {"file": {"source", "lines"}, "url": {"source", "lines"}, "command": {"capture"}, "tool": {"tool"}}
+ALLOWED = {"file": {"source", "lines"}, "url": {"source", "lines"}, "command": {"capture", "lines", "hits"},
+           "tool": {"tool", "args", "lines"}}
+# Hints for keys v1 receipts used, by (kind, key).
+REPLACED = {
+    ("file", "quote"): "quote was replaced by lines: cite the line range the checker should read back",
+    ("url", "quote"): "quote was replaced by lines: cite lines of the file fetch-source.py saved",
+    ("command", "quote"): "quote was replaced by lines: cite lines of the capture's numbered output",
+    ("command", "source"): "cite the capture scripts/evidence printed, not the command",
+    ("tool", "quote"): "quote was dropped: name the call with tool and args, and lines if you need part of its result",
+}
 
 
 # Data
@@ -111,26 +131,47 @@ class ToolCall:
 @dataclass(frozen=True)
 class Evidence:
     kind: str
-    source: str
-    quote: str | None = None
+    source: str | None = None
+    lines: str | None = None
+    capture: str | None = None
     hits: int | None = None
+    tool: str | None = None
+    args: dict | None = None
 
     @classmethod
     def from_json(cls, item: dict, lineno: int) -> "Evidence":
-        unknown = set(item) - {f.name for f in dataclasses.fields(cls)}
+        v1_keys = {key for _, key in REPLACED}  # get a hint below, not "unknown"
+        unknown = set(item) - {f.name for f in dataclasses.fields(cls)} - v1_keys
         if unknown:
             raise ValueError(f"line {lineno}: unknown evidence keys {sorted(unknown)}")
-        if item.get("kind") not in KINDS:
-            raise ValueError(f"line {lineno}: evidence kind must be one of {sorted(KINDS)}, got {item.get('kind')!r}")
-        if not item.get("source"):
-            raise ValueError(f"line {lineno}: evidence item has no source")
-        if "hits" in item and (item["kind"] != "command" or item["hits"] != 0 or item.get("quote")):
-            raise ValueError(f"line {lineno}: hits is for a command that found nothing: 0, with no quote")
-        if item.get("hits") == 0:
-            problem = absence_problem(item["source"])
-            if problem:
-                raise ValueError(f"line {lineno}: {problem}")
+        kind = item.get("kind")
+        if kind not in KINDS:
+            raise ValueError(f"line {lineno}: evidence kind must be one of {list(KINDS)}, got {kind!r}")
+        extra = sorted(set(item) - {"kind"} - ALLOWED[kind])
+        if extra:
+            hints = [REPLACED.get((kind, key), f"a {kind} item has no {key}") for key in extra]
+            raise ValueError(f"line {lineno}: {kind} item: " + "; ".join(hints))
+        missing = REQUIRED[kind] - set(item)
+        if missing:
+            raise ValueError(f"line {lineno}: {kind} item needs {sorted(missing)}")
+        if kind == "command" and ("lines" in item) == ("hits" in item):
+            raise ValueError(f"line {lineno}: a command item gives lines, or \"hits\": 0 for a search that found nothing")
+        if "hits" in item and item["hits"] != 0:
+            raise ValueError(f"line {lineno}: hits is only ever 0")
+        if "lines" in item:
+            span = parse_lines(item["lines"])
+            if span is None:
+                raise ValueError(f"line {lineno}: lines is \"N\" or \"N-M\", got {item['lines']!r}")
+            if span[1] - span[0] + 1 > MAX_SPAN:
+                raise ValueError(f"line {lineno}: cite at most {MAX_SPAN} lines per item, not {item['lines']}")
+        if "args" in item and not isinstance(item["args"], dict):
+            raise ValueError(f"line {lineno}: args is an object of the tool's input fields")
         return cls(**item)
+
+    def label(self) -> str:
+        """How the side-by-side names this item."""
+        where = self.source or self.capture or self.tool
+        return f"{self.kind} {where}" + (f" lines {self.lines}" if self.lines else "")
 
 
 @dataclass(frozen=True)
@@ -159,6 +200,33 @@ class Receipt:
             raise ValueError(f"line {lineno}: a refuter receipt names the marker it attacked")
         evidence = tuple(Evidence.from_json(e, lineno) for e in data.get("evidence") or [])
         return cls(**{**data, "evidence": evidence})
+
+
+@dataclass(frozen=True)
+class Capture:
+    """One scripts/evidence run, as its header and numbered output show it."""
+    id: str
+    cwd: str
+    command: str
+    exit: int
+    lines: dict[int, str]
+
+
+@dataclass
+class Result:
+    """A receipt's status, why it isn't a pass, and the checker's own copy
+    of each evidence item's text, in the receipt's order."""
+    status: str
+    reasons: list[str] = field(default_factory=list)
+    texts: list[str] = field(default_factory=list)
+
+
+def parse_lines(spec) -> tuple[int, int] | None:
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", str(spec).strip())
+    if not m:
+        return None
+    start, end = int(m.group(1)), int(m.group(2) or m.group(1))
+    return (start, end) if 1 <= start <= end else None
 
 
 # Transcripts
@@ -207,6 +275,16 @@ def is_write(call: ToolCall) -> bool:
     return False
 
 
+def written_paths(calls: list[ToolCall]) -> list[str]:
+    """Files the agent wrote: Edit-style targets, and any Bash redirect or
+    tee target, so a file it authored can't be cited as evidence."""
+    paths = [c.input.get("file_path", "") for c in calls if c.name in WRITE_TOOLS]
+    for c in calls:
+        for m in REDIRECT_TARGET.finditer(c.command):
+            paths.append(m.group(1) or m.group(2))
+    return [p for p in paths if p and p != "/dev/null"]
+
+
 def find_transcript(session: str, agent: str | None) -> Path:
     """The lead's transcript for `session`, or its sub-agent `agent`'s.
 
@@ -230,31 +308,12 @@ def find_transcript(session: str, agent: str | None) -> Path:
 # Agents write receipts to these rules, as rules_text() states them. If you
 # change how anything matches, change rules_text() to say the same.
 
-def evidence_command(call: ToolCall) -> str | None:
-    """The command a marked Bash call ran, without its marker, or None."""
-    command = call.command.strip()
-    return command[len(EVIDENCE_PREFIX):].strip() if command.startswith(EVIDENCE_PREFIX) else None
-
-
-def names_path(call: ToolCall, source: str) -> bool:
-    """A Read or Grep call, or a marked Bash call, mentions every segment
-    of the path `source`."""
-    if call.name in FILE_TOOLS:
-        haystack = json.dumps(call.input)
-    else:
-        haystack = evidence_command(call)
-        if haystack is None:
-            return False
-    haystack = haystack.lower()
-    return all(seg.lower() in haystack for seg in re.split(r"[\s/]+", source) if seg)
-
-
 def absence_problem(command: str) -> str | None:
     """Why `command` can't back a claim that something is absent, or None.
 
     Some stage of it must be a search, so that empty output means nothing
     was found: `test -f x` prints nothing whether or not x exists. A
-    pipeline into grep counts, since the Bash tool keeps stderr, so an
+    pipeline into grep counts, since scripts/evidence merges stderr, so an
     earlier stage's error still shows. And nothing may hide output or
     errors, or a failed search looks like an empty one.
     """
@@ -283,23 +342,73 @@ def is_search(words: list[str], command: str) -> bool:
     return program in SEARCH_PROGRAMS or (program == "psql" and bool(SQL_COUNT.search(command)))
 
 
-def found_nothing(call: ToolCall, command: str) -> bool:
-    """The call's output is empty, or a single 0 for a command that counts."""
-    out = result_text(call).strip()
-    return not out or (out == "0" and bool(COUNTING.search(command)))
+def wrapper_command(call: ToolCall) -> tuple[str, str] | None:
+    """(cwd, command) a Bash call asked scripts/evidence to run, or None
+    when the call isn't the wrapper alone: anything before it (a cd) or
+    after it (a pipe, a chain, a redirect) changes what its output means."""
+    if call.name != "Bash":
+        return None
+    lexer = shlex.shlex(call.command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    if not tokens or Path(tokens[0]).name != WRAPPER_NAME:
+        return None
+    if any(t and all(ch in "|&;<>()" for ch in t) for t in tokens):
+        return None
+    args = tokens[1:]
+    if args[:1] != ["--cwd"] or len(args) < 3:
+        return None
+    cwd, rest = args[1], args[2:]
+    if rest[:1] == ["--"]:
+        rest = rest[1:]
+    if not rest:
+        return None
+    return cwd, rest[0] if len(rest) == 1 else shlex.join(rest)
 
 
-def matches_source(item: Evidence, call: ToolCall) -> bool:
-    if item.kind == "file":
-        return names_path(call, item.source)
-    return evidence_command(call) == item.source.strip()
+def captures(calls: list[ToolCall]) -> dict[str, Capture]:
+    """Every capture the transcript shows, by ID. A result counts only when
+    its header names the cwd and command the wrapper was given."""
+    out = {}
+    for c in calls:
+        asked = wrapper_command(c)
+        m = CAPTURE_HEADER.search(c.result) if asked else None
+        if not m or (m.group(2), m.group(3)) != asked:
+            continue
+        lines = {}
+        for line in c.result[m.end():].splitlines():
+            n = READ_LINE.match(line)
+            if not n:
+                break
+            lines[int(n.group(1))] = n.group(2)
+        out[m.group(1)] = Capture(m.group(1), m.group(2), m.group(3), int(m.group(4)), lines)
+    return out
 
 
-def result_text(call: ToolCall) -> str:
-    """A call's result as the tool printed it: no harness notes, and no
-    line-number prefixes on a Read."""
-    text = HARNESS_NOISE.sub("", call.result)
-    return READ_LINE_NUMBER.sub("", text) if call.name == "Read" else text
+def names_path(text: str, source: str) -> bool:
+    """`text` mentions every segment of the path `source`."""
+    text = text.lower()
+    return all(seg.lower() in text for seg in re.split(r"[\s/]+", source) if seg)
+
+
+def file_lines(source: str, calls: list[ToolCall]) -> dict[int, str]:
+    """The lines of file `source` that its Read and Grep calls returned."""
+    out = {}
+    for c in calls:
+        if c.name == "Read" and names_path(c.input.get("file_path", ""), source):
+            for line in HARNESS_NOISE.sub("", c.result).splitlines():
+                m = READ_LINE.match(line)
+                if m:
+                    out[int(m.group(1))] = m.group(2)
+        elif c.name == "Grep":
+            for line in c.result.splitlines():
+                m = GREP_LINE.match(line)
+                if m and names_path(m.group(1), source):
+                    out[int(m.group(2))] = m.group(3)
+    return out
 
 
 def same_url(a: str, b: str) -> bool:
@@ -307,69 +416,111 @@ def same_url(a: str, b: str) -> bool:
 
 
 def saved_copies(url: str, calls: list[ToolCall]) -> list[str]:
-    """Paths fetch-source.py saved `url` to, from its printed result."""
-    return [path for c in calls if "fetch-source" in c.command
-            for u, path in SAVED_LINE.findall(c.result) if same_url(u, url)]
+    """Paths fetch-source.py saved `url` to, from calls that ran it."""
+    paths = []
+    for c in calls:
+        words = c.command.split()
+        if words and Path(words[0]).name == FETCH_SOURCE:
+            paths += [path for u, path in SAVED_LINE.findall(c.result) if same_url(u, url)]
+    return paths
 
 
 def fetched_by_webfetch(url: str, calls: list[ToolCall]) -> bool:
     return any(c.name == "WebFetch" and same_url(c.input.get("url", ""), url) for c in calls)
 
 
-def readers_of(paths: list[str], calls: list[ToolCall]) -> list[ToolCall]:
-    """Read, Grep and marked Bash calls that name a saved copy."""
-    return [c for c in calls if any(names_path(c, p) for p in paths)]
+def cited(lines: dict[int, str], spec: str) -> tuple[str | None, list[int]]:
+    """The text of the cited lines, and which of them are missing."""
+    start, end = parse_lines(spec)
+    missing = [n for n in range(start, end + 1) if n not in lines]
+    return (None if missing else "\n".join(lines[n] for n in range(start, end + 1))), missing
 
 
-def check_item(item: Evidence, calls: list[ToolCall], require_quotes: bool = True) -> tuple[str, str]:
-    """("pass" | "fail" | "unconfirmed", why). require_quotes=False lets an
-    item with neither quote nor hits pass on its source alone."""
+def found_nothing(capture: Capture) -> bool:
+    """The capture's output is empty, or a single 0 for a command that counts."""
+    out = "\n".join(capture.lines.values()).strip()
+    return not out or (out == "0" and bool(COUNTING.search(capture.command)))
+
+
+def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: dict[str, Capture]) -> tuple[str, str, str]:
+    """(status, why, text): status is "pass", "unconfirmed" or "fail",
+    and text is the checker's copy of what the item cites."""
+    if item.kind == "command":
+        cap = caps.get(item.capture)
+        if cap is None:
+            return "fail", f"no scripts/evidence call printed capture {item.capture}", ""
+        if item.hits == 0:
+            problem = absence_problem(cap.command)
+            if problem:
+                return "fail", problem, cap.command
+            if found_nothing(cap):
+                return "pass", "", f"$ {cap.command}\n(no output)"
+            return "fail", f"{cap.command!r} printed output, not 0 hits", cap.command
+        text, missing = cited(cap.lines, item.lines)
+        if text is None:
+            return "fail", f"capture {cap.id} has no output lines {missing[:3]}", cap.command
+        return "pass", "", f"$ {cap.command}\n{text}"
+
+    if item.kind == "tool":
+        hits = [c for c in calls if c.name == item.tool and all(c.input.get(k) == v for k, v in (item.args or {}).items())]
+        if not hits:
+            return "fail", f"no {item.tool} call with args {item.args or {}}", ""
+        if any(c.input != hits[-1].input for c in hits):
+            return "fail", f"{len(hits)} different {item.tool} calls match args {item.args or {}}; add args that pick one", ""
+        # Identical calls are one query run again; its latest result counts.
+        result = HARNESS_NOISE.sub("", hits[-1].result).strip("\n").splitlines()
+        if not item.lines:
+            if len(result) > MAX_SPAN:
+                return "fail", f"the {item.tool} result has {len(result)} lines; cite at most {MAX_SPAN} with lines", ""
+            return "pass", "", "\n".join(result)
+        text, missing = cited(dict(enumerate(result, 1)), item.lines)
+        if text is None:
+            return "fail", f"the {item.tool} result has no lines {missing[:3]}", ""
+        return "pass", "", text
+
+    path = item.source
     if item.kind == "url":
         copies = saved_copies(item.source, calls)
         if not copies and fetched_by_webfetch(item.source, calls):
-            return "unconfirmed", f"{item.source} came from WebFetch, a summary; fetch it with fetch-source.py and quote the saved file"
+            return "unconfirmed", f"{item.source} came from WebFetch, a summary; fetch it with fetch-source.py and cite the saved file", ""
         if not copies:
-            return "fail", f"fetch-source.py never saved {item.source}"
-        hits = readers_of(copies, calls)
-        if not hits:
-            return "fail", f"no call read the saved copy of {item.source}"
-    else:
-        hits = [c for c in calls if matches_source(item, c)]
-        if not hits:
-            return "fail", f"no {item.kind} call matches {item.source!r}"
-    if item.hits == 0:
-        if any(found_nothing(c, item.source) for c in hits):
-            return "pass", ""
-        return "fail", f"{item.source!r} returned output, not 0 hits"
-    if not item.quote:
-        if require_quotes:
-            return "fail", f"no quote from {item.source!r}: quote the lines the claim rests on"
-        return "pass", ""
-    if any(item.quote in result_text(c) for c in hits):
-        return "pass", ""
-    return "fail", f"quote not in any result from {item.source!r}"
+            return "fail", f"fetch-source.py never saved {item.source}", ""
+        path = copies[-1]
+    if any(names_path(w, path) for w in written):
+        return "fail", f"the agent wrote {path} itself", ""
+    lines = file_lines(path, calls)
+    if not lines:
+        return "fail", f"no Read or Grep call returned lines of {path}", ""
+    text, missing = cited(lines, item.lines)
+    if text is None:
+        return "fail", f"lines {missing[:3]} of {path} never appear in a Read or Grep result", ""
+    return "pass", "", text
 
 
-def check_receipt(receipt: Receipt, calls: list[ToolCall], require_quotes: bool = True) -> tuple[str, list[str]]:
-    """The receipt's status (its worst item's) and the reasons for it.
+def check_receipt(receipt: Receipt, calls: list[ToolCall]) -> Result:
+    """Check one receipt against every call in its writer's transcript.
 
-    An unresolved receipt with no evidence is "unresolved", not a failure:
-    it claims nothing, and its marker stays in the doc.
+    The receipt's status is its worst item's. An unresolved receipt with no
+    evidence is "unresolved", not a failure: it claims nothing, and its
+    marker stays in the doc.
     """
     if not receipt.evidence:
-        if receipt.verdict == "unresolved":
-            return "unresolved", []
-        return "fail", ["no evidence"]
-    absences = {i.source.strip() for i in receipt.evidence if i.hits == 0}
-    if receipt.stakes == "high" and len(absences) == 1:
-        return "fail", ["a high-stakes absence needs two searches with different patterns"]
-    status, reasons = "pass", []
+        return Result("unresolved") if receipt.verdict == "unresolved" else Result("fail", ["no evidence"])
+    written = written_paths(calls)
+    reads = [c for c in calls if not is_write(c)]
+    caps = captures(reads)
+    result = Result("pass")
     for item in receipt.evidence:
-        s, why = check_item(item, calls, require_quotes)
-        status = max(status, s, key=STATUSES.index)
+        status, why, text = check_item(item, reads, written, caps)
+        result.status = max(result.status, status, key=STATUSES.index)
+        result.texts.append(text)
         if why:
-            reasons.append(why)
-    return status, reasons
+            result.reasons.append(why)
+    absences = {caps[i.capture].command for i in receipt.evidence if i.hits == 0 and i.capture in caps}
+    if receipt.stakes == "high" and len(absences) == 1:
+        result.status = "fail"
+        result.reasons.append("a high-stakes absence needs two searches with different patterns")
+    return result
 
 
 def load_receipts(path: Path) -> list[Receipt]:
@@ -409,16 +560,18 @@ def uncovered(receipts: list[Receipt]) -> list[Receipt]:
 # Rules
 #
 # Agents write receipts to rules_text(), pasted into their briefs by the
-# lead, so the brief can't drift from what this file checks. If you change
-# how anything matches, change rules_text() in the same commit.
+# lead, so the brief can't drift from what this file checks.
 
 def rules_text() -> str:
-    """The receipt format and matching rules, for an agent's brief."""
+    """The receipt format and matching rules, for an agent's brief, naming
+    the scripts by the absolute paths they're installed at."""
     searches = ", ".join(f"`{p}`" for p in SEARCH_PROGRAMS)
+    here = Path(__file__).resolve().parent
+    checker, wrapper, fetch = here / "check-receipts.py", here / WRAPPER_NAME, here / FETCH_SOURCE
     return f"""\
 Receipts: one JSON object per line, in the receipts file your brief names.
 Unknown keys are errors. Before you return, run
-`check-receipts.py --preflight <your receipts file>` and fix what it says.
+`{checker} --preflight <your receipts file>` and fix what it says.
 
 Fields:
 - `claim` (required): the claim exactly as the doc states it.
@@ -432,48 +585,47 @@ Fields:
 - `evidence`: a list of items. An `unresolved` receipt may have none: it claims
   nothing, and its marker stays.
 
-Each evidence item has `kind` ({", ".join(f"`{k}`" for k in sorted(KINDS))}), `source`, and
-either a `quote` or `"hits": 0`.
-
-How the checker matches (these are all it checks):
-- Mark every Bash command you may cite: start it with `{EVIDENCE_PREFIX}`. Put the
-  marker first, use absolute paths instead of `cd`, and run one command per call.
-  The checker ignores every unmarked Bash call. Read and Grep need no marker.
-- A `command` item matches a marked call whose command, after the marker, is
-  exactly the cited `source`, character for character.
-- A `file` item matches a Read or Grep call, or a marked Bash call, whose input
-  contains every segment of the path (split on `/` and spaces, case ignored).
-- A `url` item matches only through `fetch-source.py`: cite the page's URL, then
-  quote from a call that read or searched the file it saved. WebFetch returns a
-  summary, so a URL cited from WebFetch is UNCONFIRMED.
-- A `quote` must appear verbatim in the output of a call that matched: same case,
-  whitespace and punctuation. Don't fix typos, re-indent, join lines or write
-  `...`. To quote two places, give two items. Only Read's line-number prefix is
-  removed before matching. Quote whole lines and their context, never just the
-  fragment that sounds right.
-- `"hits": 0` claims a search found nothing. The command must be a search
-  ({searches}, `git grep`, `git log -S/-G/--grep`, or a `psql` count) that hides
-  nothing (no `>/dev/null`, `2>/dev/null`, `|| true`, `-q`). Its output must be
+Cite where the evidence is; never copy it. The checker reads the cited lines
+back out of your transcript and shows them beside your claim. Evidence items:
+- `{{"kind": "file", "source": "<path>", "lines": "330-334"}}`: you read those
+  lines of that file with Read (or found them with Grep). Use the line numbers
+  Read showed you.
+- `{{"kind": "url", "source": "<url>", "lines": "12-15"}}`: you fetched the page
+  with `{fetch} <url> --dir <the sources folder your brief names>` and read
+  those lines of the file it saved.
+  WebFetch is fine for skimming, but a URL you only WebFetched is UNCONFIRMED.
+- `{{"kind": "command", "capture": "c-3f9a2b", "lines": "4-6"}}`: lines of a
+  command's output. Run every command you may cite through the evidence
+  wrapper, alone: `{wrapper} --cwd /abs/dir -- <command>`, or the same with
+  `-- '<a | pipeline>'` quoted as one argument.
+  It prints a capture ID and numbered output; cite those. Nothing before it
+  (no `cd`), nothing after it (no pipe). Unwrapped Bash calls never count.
+- `{{"kind": "command", "capture": "c-3f9a2b", "hits": 0}}`: a search found
+  nothing. The command must be a search ({searches}, `git grep`,
+  `git log -S/-G/--grep`, or a `psql` count) that hides nothing, and its output
   empty, or `0` for a count. A high-stakes absence needs two searches with
   different patterns.
-- Calls that write files never match: Edit, Write, or a heredoc into a file.
-  Writing evidence into notes doesn't verify it.
+- `{{"kind": "tool", "tool": "<tool name>", "args": {{...}}}}`: another tool's
+  result (an MCP query, say). `args` are input fields that pick out exactly one
+  of your calls; the checker prints its result. Add `"lines": "3-9"` (counting
+  the result's lines from 1) when it's longer than {MAX_SPAN} lines.
+
+One citation covers at most {MAX_SPAN} lines; cite two places as two items. Cite
+whole lines and their context, never just the part that sounds right. Calls that
+write files never count, and a file you wrote yourself is not evidence.
 """
 
 
 # Report
 
-def side_by_side(receipt: Receipt, status: str, reasons: list[str]) -> str:
+def side_by_side(receipt: Receipt, result: Result) -> str:
     stakes = f"  [{receipt.stakes}]" if receipt.stakes else ""
-    lines = [f"{status.upper():11} {receipt.marker}{stakes}  {receipt.role} {receipt.verdict}",
+    lines = [f"{result.status.upper():11} {receipt.marker}{stakes}  {receipt.role} {receipt.verdict}",
              f"  claim:    {receipt.claim}"]
-    for item in receipt.evidence:
-        lines.append(f"  evidence: {item.kind} {item.source}")
-        if item.quote:
-            lines += [f"            | {q}" for q in item.quote.splitlines()]
-        elif item.hits is not None:
-            lines.append(f"            | ({item.hits} hits)")
-    lines += [f"  why:      {r}" for r in reasons]
+    for item, text in zip(receipt.evidence, result.texts):
+        lines.append(f"  evidence: {item.label()}")
+        lines += [f"            | {t}" for t in text.splitlines()]
+    lines += [f"  why:      {r}" for r in result.reasons]
     return "\n".join(lines)
 
 
@@ -520,15 +672,15 @@ def main() -> int:
         print(f"check-receipts: {args.receipts}: {e}", file=sys.stderr)
         return 2
 
-    calls = [c for c in extract_tool_calls(transcript) if not is_write(c)]
-    results = [(r, *check_receipt(r, calls)) for r in receipts]
+    calls = extract_tool_calls(transcript)
+    results = [(r, check_receipt(r, calls)) for r in receipts]
     if args.json:
-        print(json.dumps([{**dataclasses.asdict(r), "status": s, "reasons": why} for r, s, why in results]))
+        print(json.dumps([{**dataclasses.asdict(r), **dataclasses.asdict(x)} for r, x in results]))
     else:
-        print("\n\n".join(side_by_side(r, s, why) for r, s, why in results))
-        counts = {s: sum(1 for _, x, _ in results if x == s) for s in ("pass", "unresolved", "unconfirmed", "fail")}
+        print("\n\n".join(side_by_side(r, x) for r, x in results))
+        counts = {s: sum(1 for _, x in results if x.status == s) for s in ("pass", "unresolved", "unconfirmed", "fail")}
         print(f"\n{len(results)} receipts: " + ", ".join(f"{n} {s}" for s, n in counts.items()))
-    return 0 if all(s in OK_STATUSES for _, s, _ in results) else 1
+    return 0 if all(x.status in OK_STATUSES for _, x in results) else 1
 
 
 def report_coverage(directory: Path) -> int:
