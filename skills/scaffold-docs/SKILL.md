@@ -262,11 +262,20 @@ search for an absence with more than one pattern.
 **Checking.** Run the checker as soon as an agent's receipts exist:
 
 ```bash
-scripts/check-receipts.py receipts/{task}.jsonl --agent <agentId> --appendix appendix-data-sources.md
+cp -R docs/{project} /tmp/{project}-before     # once, before any agent starts
+scripts/check-receipts.py receipts/{task}.jsonl --agent <agentId> --appendix appendix-data-sources.md \
+    --before /tmp/{project}-before --after docs/{project} --owns 10-workers.md --owns 11-pools.md
 scripts/check-receipts.py receipts/lead.jsonl --lead --appendix appendix-data-sources.md
 ```
 
-The `agentId` is in the Agent tool's result. Each receipt prints as PASS,
+The `agentId` is in the Agent tool's result. `--owns` repeats the files the
+brief gave the agent. With `--before`, the checker also judges its edits:
+
+- An edit to a file the agent doesn't own fails.
+- A marker it removed needs a `verified` or `disproved` receipt.
+- Each verdict must match the doc. For `verified` the marker is gone, for
+  `unresolved` it is still there, and for `disproved` the claim changed.
+- Each claim must appear in the docs as they were. Each receipt prints as PASS,
 UNRESOLVED, FAIL or UNCONFIRMED, with its claim beside its evidence. Once
 the refuters are done, `scripts/check-receipts.py --coverage receipts/`
 lists every high-stakes claim that no refuter receipt covers.
