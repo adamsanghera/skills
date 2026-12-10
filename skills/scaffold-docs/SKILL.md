@@ -229,6 +229,11 @@ from what gets checked. They come down to these points:
   model's summary. Fetch every page a receipt will cite with
   `scripts/fetch-source.py <url> --dir sources/`, which saves its text, and
   read the saved file. Delete saved pages the docs don't end up citing.
+- A number from the appendix is checked by re-running its recorded
+  method exactly. A different query, aggregation or pattern can neither
+  verify nor disprove it, and a number with no recorded method can only be
+  `unresolved`. So record each number's method in the appendix when you
+  take it.
 - Refuters write receipts too, with `"role": "refuter"`: one for every
   claim they attack, including the ones that survive.
 - Agents run `scripts/check-receipts.py --preflight <file>` before they
@@ -257,8 +262,8 @@ search for an absence with more than one pattern.
 **Checking.** Run the checker as soon as an agent's receipts exist:
 
 ```bash
-scripts/check-receipts.py receipts/{task}.jsonl --agent <agentId>   # a sub-agent's
-scripts/check-receipts.py receipts/lead.jsonl --lead                # your own
+scripts/check-receipts.py receipts/{task}.jsonl --agent <agentId> --appendix appendix-data-sources.md
+scripts/check-receipts.py receipts/lead.jsonl --lead --appendix appendix-data-sources.md
 ```
 
 The `agentId` is in the Agent tool's result. Each receipt prints as PASS,

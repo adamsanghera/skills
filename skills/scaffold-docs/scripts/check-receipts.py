@@ -49,6 +49,7 @@ lead's side-by-side read. Exit 0 when every receipt passes or is
 unresolved, 1 when any fails or is unconfirmed, 2 on bad input.
 
     check-receipts.py receipts.jsonl --agent <agentId>   # a sub-agent's
+        [--appendix appendix-data-sources.md]            # numbers re-run by their method
     check-receipts.py receipts.jsonl --lead              # this session's
     check-receipts.py receipts.jsonl --transcript <path.jsonl>
     check-receipts.py --print-rules                      # for a brief
@@ -210,6 +211,22 @@ class Capture:
     command: str
     exit: int
     lines: dict[int, str]
+
+
+@dataclass(frozen=True)
+class MethodRow:
+    """One appendix row: a number as the docs state it, and the exact method
+    that produced it (a scripts/evidence command or a tool call), or none."""
+    id: str
+    value: str
+    command: str | None = None
+    tool: str | None = None
+    args: dict | None = None
+
+    def describe(self) -> str:
+        if self.command:
+            return f"the command {self.command!r}"
+        return f"{self.tool} with {json.dumps(self.args or {})}" if self.tool else "no method"
 
 
 @dataclass
@@ -462,7 +479,7 @@ def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: 
         return "pass", "", f"$ {cap.command}\n{text}"
 
     if item.kind == "tool":
-        hits = [c for c in calls if c.name == item.tool and all(c.input.get(k) == v for k, v in (item.args or {}).items())]
+        hits = [c for c in calls if c.name == item.tool and matches(c, item.args)]
         if not hits:
             return "fail", f"no {item.tool} call with args {item.args or {}}", ""
         if any(c.input != hits[-1].input for c in hits):
@@ -497,8 +514,9 @@ def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: 
     return "pass", "", text
 
 
-def check_receipt(receipt: Receipt, calls: list[ToolCall]) -> Result:
-    """Check one receipt against every call in its writer's transcript.
+def check_receipt(receipt: Receipt, calls: list[ToolCall], rows: list[MethodRow] = ()) -> Result:
+    """Check one receipt against every call in its writer's transcript, and
+    against the appendix's recorded methods when `rows` are given.
 
     The receipt's status is its worst item's. An unresolved receipt with no
     evidence is "unresolved", not a failure: it claims nothing, and its
@@ -520,7 +538,79 @@ def check_receipt(receipt: Receipt, calls: list[ToolCall]) -> Result:
     if receipt.stakes == "high" and len(absences) == 1:
         result.status = "fail"
         result.reasons.append("a high-stakes absence needs two searches with different patterns")
+    problem = method_problem(receipt, list(rows), reads, caps)
+    if problem:
+        result.status = "fail"
+        result.reasons.append(problem)
     return result
+
+
+METHOD_CELL = re.compile(r"`([^`]+)`")
+# How docs cite an appendix row (templates/appendix-data-sources.md):
+# (source: [2026-12-04 snapshot, call-sites](appendix-data-sources.md))
+SOURCE_TAG = re.compile(r"source:\s*\[[^\]]*?,\s*([a-z0-9][a-z0-9-]*)\]")
+
+
+def parse_appendix(path: Path) -> list[MethodRow]:
+    """Rows of every table in the appendix whose header has ID, Value and
+    Method columns. A Method cell is a backticked command, `tool: <name>
+    <json args>`, or empty when nothing reproducible was recorded. A pipe
+    inside a cell is written \\| , as Markdown tables require."""
+    rows, cols = [], None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip().startswith("|"):
+            cols = None
+            continue
+        cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if cols is None:
+            names = [c.lower() for c in cells]
+            cols = {n: names.index(n) for n in ("id", "value", "method")} if {"id", "value", "method"} <= set(names) else {}
+            continue
+        if not cols or set("".join(cells)) <= set("-: "):
+            continue
+        rid = cells[cols["id"]].strip("`")
+        value = cells[cols["value"]].strip("`")
+        m = METHOD_CELL.search(cells[cols["method"]])
+        method = m.group(1).strip() if m else ""
+        if method.startswith("tool:"):
+            name, _, args = method[len("tool:"):].strip().partition(" ")
+            rows.append(MethodRow(rid, value, tool=name, args=json.loads(args) if args.strip() else {}))
+        else:
+            rows.append(MethodRow(rid, value, command=method or None))
+    return rows
+
+
+def method_problem(receipt: Receipt, rows: list[MethodRow], calls: list[ToolCall], caps: dict[str, "Capture"]) -> str | None:
+    """Why the receipt can't verify or disprove an appendix number, or None.
+
+    A claim that states an appendix row's value, or cites the row by ID in
+    a source tag, is checked by re-running that row's method exactly: a different query, aggregation or search
+    pattern measures something else, so it can neither confirm the number
+    nor refute it. A row with no recorded method can only be unresolved.
+    """
+    if receipt.verdict == "unresolved":
+        return None
+    tagged = set(SOURCE_TAG.findall(receipt.claim))
+    for row in rows:
+        # The tag catches the number however the doc writes it (2,360, 2360, 2.4k).
+        if row.id not in tagged and not (row.value and row.value in receipt.claim):
+            continue
+        if not (row.command or row.tool):
+            return f"appendix row {row.id} records no method, so its number ({row.value}) can only be unresolved"
+        if row.command:
+            ran = any(i.capture in caps and caps[i.capture].command == row.command for i in receipt.evidence)
+        else:
+            ran = any(i.kind == "tool" and i.tool == row.tool and any(
+                c.name == row.tool and matches(c, row.args) and matches(c, i.args) for c in calls)
+                for i in receipt.evidence)
+        if not ran:
+            return f"re-run appendix row {row.id}'s method exactly ({row.describe()}) to check {row.value}"
+    return None
+
+
+def matches(call: ToolCall, args: dict | None) -> bool:
+    """The call's input has every one of `args`, with the same values."""
+    return all(call.input.get(k) == v for k, v in (args or {}).items())
 
 
 def load_receipts(path: Path) -> list[Receipt]:
@@ -610,6 +700,13 @@ back out of your transcript and shows them beside your claim. Evidence items:
   of your calls; the checker prints its result. Add `"lines": "3-9"` (counting
   the result's lines from 1) when it's longer than {MAX_SPAN} lines.
 
+A claim that states a number from the appendix, or cites its row in a
+`(source: [..., <row id>](appendix-data-sources.md))` tag, is checked by re-running
+that row's Method exactly: the same command through the wrapper, or the same tool
+call. A different query, aggregation or pattern measures something else, so it
+can't verify or disprove the number. If the row records no method, the verdict
+is `unresolved`.
+
 One citation covers at most {MAX_SPAN} lines; cite two places as two items. Cite
 whole lines and their context, never just the part that sounds right. Calls that
 write files never count, and a file you wrote yourself is not evidence.
@@ -643,6 +740,8 @@ def main() -> int:
     who.add_argument("--transcript", type=Path, help="a transcript path")
     ap.add_argument("--session", default=os.environ.get("CLAUDE_CODE_SESSION_ID"),
                     help="lead session id (default: $CLAUDE_CODE_SESSION_ID)")
+    ap.add_argument("--appendix", type=Path,
+                    help="the tree's appendix-data-sources.md: numbers it lists must be re-run by their method")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
@@ -673,7 +772,8 @@ def main() -> int:
         return 2
 
     calls = extract_tool_calls(transcript)
-    results = [(r, check_receipt(r, calls)) for r in receipts]
+    rows = parse_appendix(args.appendix) if args.appendix else []
+    results = [(r, check_receipt(r, calls, rows)) for r in receipts]
     if args.json:
         print(json.dumps([{**dataclasses.asdict(r), **dataclasses.asdict(x)} for r, x in results]))
     else:

@@ -136,11 +136,14 @@ by what each would have saved in the run.
 6. **Every high-stakes receipt has a refuter receipt.** The checker lists
    high-stakes markers with no refuter receipt, including the ones a
    refuter survived.
-7. **A disproved number must re-run the doc's method.** The doc's
-   appendix records each number's method as a runnable command. A
-   `disproved` receipt that changes a number must include that command,
-   run, returning something else. With no recorded method, the verdict is
-   `unresolved`.
+7. **An appendix number is checked by re-running its method.** Each
+   appendix row records an ID, the value as the docs state it, and its
+   method: the exact command `scripts/evidence` ran, or a tool call with
+   its arguments. With `--appendix`, a receipt whose claim states a row's
+   value can be `verified` or `disproved` only if it re-ran that method
+   exactly, and a row with no method allows only `unresolved`. Verified
+   receipts are covered too: the run's call-site count was verified
+   without anyone reproducing it.
 8. **Check doc edits against receipts.** Snapshot the tree before agents
    start. Afterwards, diff each agent's edits. A removed marker or changed
    claim with no receipt fails, and so does an edit outside the agent's
