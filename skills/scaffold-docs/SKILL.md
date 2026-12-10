@@ -211,12 +211,22 @@ from what gets checked. They come down to these points:
 - `claim` is the claim exactly as the doc states it, and `verdict` is
   `verified`, `disproved` (the doc was corrected) or `unresolved` (the
   marker stays). An unresolved receipt needs no evidence.
-- Evidence is cited, never copied: a file or saved page with a line range,
-  a command's capture with a line range of its numbered output, or a tool
-  call by name and arguments. The checker reads those lines back out of the
-  transcript, so no text the agent typed reaches the reader, and a
-  fabricated or trimmed quote can't exist. One citation covers at most 80
-  lines.
+- Each evidence item is a citation, the way a research paper cites a
+  source:
+  - **A pointer:** a file or saved page with a line range, a command's
+    capture with a line range of its numbered output, or a tool call by
+    name and arguments. One citation covers at most 80 lines.
+  - **A `summary`** of the cited material, written by the agent. It is dry
+    and neutral, it may quote the source's exact words, and it holds no
+    analysis. Deduction, verdicts and relevance belong in the claim.
+  - **How and when it was accessed:** derived by the checker from the
+    transcript, never typed. That covers the tool or command, the access
+    time, the git commit the file was read at, and a fetched page's
+    `Last-Modified`.
+
+  The checker reads the cited lines back out of the transcript and prints
+  them under the summary. The refuter's job is then a short read: do these
+  lines say what the summary says, and does that support the claim?
 - A claim of absence gives `"hits": 0` from a real search that hides
   nothing. A high-stakes absence needs two searches with different
   patterns.
@@ -236,8 +246,14 @@ from what gets checked. They come down to these points:
   take it.
 - Refuters write receipts too, with `"role": "refuter"`: one for every
   claim they attack, including the ones that survive.
-- Agents run `scripts/check-receipts.py --preflight <file>` before they
-  return. It checks format only, never evidence.
+- Agents run `scripts/check-receipts.py --preflight <file>` and then
+  `--lint <file>` before they return. Preflight checks format only. The
+  lint is advisory: it flags analysis words in a summary, and quoted text
+  (in a summary or the claim) that isn't in the cited lines. It writes its
+  findings into the receipt. The agent fixes them or keeps them, and the
+  lead's check fails only if the recorded findings differ from what the
+  lint finds, so findings can be kept but not hidden. Kept findings print
+  beside the evidence, which is where the lead looks first.
 
 Receipts go in `receipts/{writer}.jsonl` beside `scratch.md`: one file
 per sub-agent task, and `receipts/lead.jsonl` for the lead.
@@ -434,6 +450,12 @@ spawn sub-agents to parallelize. Each sub-agent gets:
 
 File ownership boundaries are critical. Sub-agents that share files
 will clobber each other.
+
+Before the fan-out, fetch the pages several agents will cite (vendor or
+reference docs) into `sources/` yourself with `scripts/fetch-source.py`,
+and name them in the briefs. Each agent still Reads the saved copy, so its
+own transcript shows the read, and the checker accepts the copy by its
+fetch-source header. That saves every agent fetching the same page.
 
 On Claude Code, pass `model: sonnet` to the Agent tool for topic, fold,
 review and copy-write sub-agents. The lead stays on the session's model.

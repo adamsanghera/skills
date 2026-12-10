@@ -79,10 +79,12 @@ REDIRECT_TARGET = re.compile(r"(?<![0-9&])>>?\s*['\"]?([^\s'\"&>]+)|\btee\s+(?:-
 READ_LINE = re.compile(r"^\s*(\d+)\t(.*)$")
 GREP_LINE = re.compile(r"^(.+?):(\d+):(.*)$")
 # scripts/evidence prints this header; change both together.
-CAPTURE_HEADER = re.compile(r"^capture (c-[0-9a-f]+)\ncwd (.*)\ncommand (.*)\nexit (-?\d+)\n---\n", re.M)
+CAPTURE_HEADER = re.compile(r"^capture (c-[0-9a-f]+)\ncwd (.*)\ncommand (.*)\nat (\S+)\nrev (\S+)\nexit (-?\d+)\n---\n", re.M)
 WRAPPER_NAME = "evidence"
 # fetch-source.py prints this; change both together.
 SAVED_LINE = re.compile(r"^saved (\S+) to (\S+)", re.M)
+# fetch-source.py's first line in the file it saves, as Read shows it.
+SAVED_HEADER = re.compile(r"\s*1\tsource: (\S+)")
 FETCH_SOURCE = "fetch-source.py"
 
 KINDS = ("file", "url", "command", "tool")
@@ -101,9 +103,24 @@ COUNTING = re.compile(r"(?i)\bwc\s+-l\b|\bcount\s*\(|\s-c\b")
 SUPPRESSION = re.compile(r">\s*/dev/null|&>|\|\|\s*(true|:)|;\s*true\b|\s(-q|--quiet|--silent|--no-messages)\b")
 
 # What each kind of evidence item carries. hits replaces lines for a command.
-REQUIRED = {"file": {"source", "lines"}, "url": {"source", "lines"}, "command": {"capture"}, "tool": {"tool"}}
-ALLOWED = {"file": {"source", "lines"}, "url": {"source", "lines"}, "command": {"capture", "lines", "hits"},
-           "tool": {"tool", "args", "lines"}}
+REQUIRED = {"file": {"source", "lines", "summary"}, "url": {"source", "lines", "summary"},
+            "command": {"capture", "summary"}, "tool": {"tool", "summary"}}
+ALLOWED = {"file": {"source", "lines", "summary"}, "url": {"source", "lines", "summary"},
+           "command": {"capture", "lines", "hits", "summary"}, "tool": {"tool", "args", "lines", "summary"}}
+
+# The advisory lint. A summary describes the cited material; deduction,
+# verdicts, opinion and relevance belong in the claim. Words inside quotes
+# are the source's, so they aren't linted.
+NEUTRALITY = {
+    "inference": ("because", "so", "therefore", "thus", "hence", "which means", "implies", "meaning that"),
+    "verdict": ("confirms", "proves", "shows that", "verifies", "supports", "contradicts", "disproves"),
+    "evaluation": ("clearly", "obviously", "safe", "unsafe", "correct", "incorrect", "wrong", "bug", "problem"),
+    "relevance": ("the claim", "as expected", "this means", "which is why", "as claimed"),
+}
+QUOTED = re.compile(r'"([^"\n]{2,})"|\u201c([^\u201d\n]{2,})\u201d|`([^`\n]{2,})`')
+# In a claim, only quotation marks quote: the docs' Markdown uses backticks
+# for names and paths, which needn't appear in the cited lines.
+CLAIM_QUOTED = re.compile(r'"([^"\n]{2,})"|\u201c([^\u201d\n]{2,})\u201d')
 # Hints for keys v1 receipts used, by (kind, key).
 REPLACED = {
     ("file", "quote"): "quote was replaced by lines: cite the line range the checker should read back",
@@ -124,6 +141,7 @@ class ToolCall:
     name: str
     input: dict
     result: str = ""
+    at: str = ""  # the transcript's timestamp for the call
 
     @property
     def command(self) -> str:
@@ -139,6 +157,7 @@ class Evidence:
     hits: int | None = None
     tool: str | None = None
     args: dict | None = None
+    summary: str = ""
 
     @classmethod
     def from_json(cls, item: dict, lineno: int) -> "Evidence":
@@ -166,6 +185,8 @@ class Evidence:
                 raise ValueError(f"line {lineno}: lines is \"N\" or \"N-M\", got {item['lines']!r}")
             if span[1] - span[0] + 1 > MAX_SPAN:
                 raise ValueError(f"line {lineno}: cite at most {MAX_SPAN} lines per item, not {item['lines']}")
+        if not str(item.get("summary", "")).strip():
+            raise ValueError(f"line {lineno}: {kind} item needs a summary of the cited material")
         if "args" in item and not isinstance(item["args"], dict):
             raise ValueError(f"line {lineno}: args is an object of the tool's input fields")
         return cls(**item)
@@ -184,6 +205,7 @@ class Receipt:
     marker: str = "-"
     stakes: str | None = None
     role: str = "verifier"
+    lint: tuple[str, ...] = ()  # the lint's findings, as --lint wrote them
 
     @classmethod
     def from_json(cls, data: dict, lineno: int = 0) -> "Receipt":
@@ -200,8 +222,10 @@ class Receipt:
             raise ValueError(f"line {lineno}: stakes must be one of {list(STAKES)}, got {data.get('stakes')!r}")
         if data.get("role") == "refuter" and data.get("marker", "-") == "-":
             raise ValueError(f"line {lineno}: a refuter receipt names the marker it attacked")
+        if not isinstance(data.get("lint", []), list):
+            raise ValueError(f"line {lineno}: lint is the list --lint wrote")
         evidence = tuple(Evidence.from_json(e, lineno) for e in data.get("evidence") or [])
-        return cls(**{**data, "evidence": evidence})
+        return cls(**{**data, "evidence": evidence, "lint": tuple(data.get("lint", []))})
 
 
 @dataclass(frozen=True)
@@ -210,6 +234,8 @@ class Capture:
     id: str
     cwd: str
     command: str
+    at: str
+    rev: str
     exit: int
     lines: dict[int, str]
 
@@ -237,6 +263,8 @@ class Result:
     status: str
     reasons: list[str] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
+    access: list[str] = field(default_factory=list)
+    lint: list[str] = field(default_factory=list)
 
 
 def parse_lines(spec) -> tuple[int, int] | None:
@@ -276,10 +304,33 @@ def extract_tool_calls(path: Path) -> list[ToolCall]:
             continue
         for b in content:
             if b.get("type") == "tool_use":
-                uses.append(b)
+                uses.append((b, str(entry.get("timestamp", ""))))
             elif b.get("type") == "tool_result":
                 results[b.get("tool_use_id")] = _text(b.get("content"))
-    return [ToolCall(b["id"], b["name"], b.get("input", {}), results.get(b["id"], "")) for b in uses]
+    return [ToolCall(b["id"], b["name"], b.get("input", {}), results.get(b["id"], ""), at) for b, at in uses]
+
+
+def brief_of(path: Path) -> str:
+    """The first user message of a transcript: a sub-agent's brief."""
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            entry = json.loads(line)
+            if entry.get("type") == "user":
+                return _text((entry.get("message") or {}).get("content"))
+    return ""
+
+
+def own_transcript(receipts_path: Path, session: str) -> Path:
+    """The sub-agent transcript of `session` whose brief names this receipts
+    file, so an agent can lint its receipts without knowing its own ID."""
+    leads = list(PROJECTS.glob(f"*/{session}.jsonl"))
+    if len(leads) != 1:
+        sys.exit(f"check-receipts: found {len(leads)} transcripts for session {session}")
+    tail = "/".join(receipts_path.parts[-2:])
+    found = [p for p in sorted((leads[0].with_suffix("") / "subagents").glob("agent-*.jsonl")) if tail in brief_of(p)]
+    if len(found) != 1:
+        sys.exit(f"check-receipts: {len(found)} sub-agent briefs name {tail}; pass --agent or --transcript")
+    return found[0]
 
 
 def is_write(call: ToolCall) -> bool:
@@ -402,7 +453,7 @@ def captures(calls: list[ToolCall]) -> dict[str, Capture]:
             if not n:
                 break
             lines[int(n.group(1))] = n.group(2)
-        out[m.group(1)] = Capture(m.group(1), m.group(2), m.group(3), int(m.group(4)), lines)
+        out[m.group(1)] = Capture(m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), int(m.group(6)), lines)
     return out
 
 
@@ -434,13 +485,18 @@ def same_url(a: str, b: str) -> bool:
 
 
 def saved_copies(url: str, calls: list[ToolCall]) -> list[str]:
-    """Paths fetch-source.py saved `url` to, from calls that ran it."""
+    """Paths of fetch-source.py copies of `url`: ones this agent saved, and
+    ones it read whose first line is fetch-source's header, so a page the
+    lead fetched before the fan-out counts too. (A copy the agent wrote
+    itself never counts; check_item rejects it.)"""
     paths = []
     for c in calls:
         words = c.command.split()
         if words and Path(words[0]).name == FETCH_SOURCE:
             paths += [path for u, path in SAVED_LINE.findall(c.result) if same_url(u, url)]
-    return paths
+        elif c.name == "Read" and same_url(SAVED_HEADER.match(c.result).group(1) if SAVED_HEADER.match(c.result) else "", url):
+            paths.append(c.input.get("file_path", ""))
+    return [p for p in paths if p]
 
 
 def fetched_by_webfetch(url: str, calls: list[ToolCall]) -> bool:
@@ -460,59 +516,117 @@ def found_nothing(capture: Capture) -> bool:
     return not out or (out == "0" and bool(COUNTING.search(capture.command)))
 
 
-def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: dict[str, Capture]) -> tuple[str, str, str]:
-    """(status, why, text): status is "pass", "unconfirmed" or "fail",
-    and text is the checker's copy of what the item cites."""
+def when(at: str) -> str:
+    """A transcript or capture timestamp, readable, or "time unknown"."""
+    m = re.match(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d)", at or "")
+    return f"{m.group(1)} {m.group(2)} UTC" if m else "time unknown"
+
+
+def version_of(path: str, caps: dict[str, Capture]) -> str:
+    """The git commit a file was read at, from a capture run in a directory
+    that holds it, or "version unknown"."""
+    revs = [c.rev for c in caps.values() if c.rev != "-" and path.startswith(c.cwd.rstrip("/") + "/")]
+    return f"rev {revs[-1]}" if revs else "version unknown"
+
+
+def reader_of(path: str, spec: str, calls: list[ToolCall]) -> ToolCall | None:
+    """The Read or Grep call that returned the cited lines of `path`."""
+    start, end = parse_lines(spec)
+    for c in calls:
+        got = file_lines(path, [c])
+        if all(n in got for n in range(start, end + 1)):
+            return c
+    return None
+
+
+def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: dict[str, Capture]) -> tuple[str, str, str, str]:
+    """(status, why, text, access): status is "pass", "unconfirmed" or
+    "fail", text is the checker's copy of what the item cites, and access
+    says how and when the agent got it, all derived from the transcript."""
     if item.kind == "command":
         cap = caps.get(item.capture)
         if cap is None:
-            return "fail", f"no scripts/evidence call printed capture {item.capture}", ""
+            return "fail", f"no scripts/evidence call printed capture {item.capture}", "", ""
+        access = f"scripts/evidence in {cap.cwd} at {when(cap.at)}, " + (f"rev {cap.rev}" if cap.rev != "-" else "not a git repo")
         if item.hits == 0:
             problem = absence_problem(cap.command)
             if problem:
-                return "fail", problem, cap.command
+                return "fail", problem, cap.command, access
             if found_nothing(cap):
-                return "pass", "", f"$ {cap.command}\n(no output)"
-            return "fail", f"{cap.command!r} printed output, not 0 hits", cap.command
+                return "pass", "", f"$ {cap.command}\n(no output)", access
+            return "fail", f"{cap.command!r} printed output, not 0 hits", cap.command, access
         text, missing = cited(cap.lines, item.lines)
         if text is None:
-            return "fail", f"capture {cap.id} has no output lines {missing[:3]}", cap.command
-        return "pass", "", f"$ {cap.command}\n{text}"
+            return "fail", f"capture {cap.id} has no output lines {missing[:3]}", cap.command, access
+        return "pass", "", f"$ {cap.command}\n{text}", access
 
     if item.kind == "tool":
         hits = [c for c in calls if c.name == item.tool and matches(c, item.args)]
         if not hits:
-            return "fail", f"no {item.tool} call with args {item.args or {}}", ""
+            return "fail", f"no {item.tool} call with args {item.args or {}}", "", ""
         if any(c.input != hits[-1].input for c in hits):
-            return "fail", f"{len(hits)} different {item.tool} calls match args {item.args or {}}; add args that pick one", ""
+            return "fail", f"{len(hits)} different {item.tool} calls match args {item.args or {}}; add args that pick one", "", ""
         # Identical calls are one query run again; its latest result counts.
+        access = f"{item.tool} with {json.dumps(hits[-1].input, sort_keys=True)[:200]} at {when(hits[-1].at)}"
         result = HARNESS_NOISE.sub("", hits[-1].result).strip("\n").splitlines()
         if not item.lines:
             if len(result) > MAX_SPAN:
-                return "fail", f"the {item.tool} result has {len(result)} lines; cite at most {MAX_SPAN} with lines", ""
-            return "pass", "", "\n".join(result)
+                return "fail", f"the {item.tool} result has {len(result)} lines; cite at most {MAX_SPAN} with lines", "", access
+            return "pass", "", "\n".join(result), access
         text, missing = cited(dict(enumerate(result, 1)), item.lines)
         if text is None:
-            return "fail", f"the {item.tool} result has no lines {missing[:3]}", ""
-        return "pass", "", text
+            return "fail", f"the {item.tool} result has no lines {missing[:3]}", "", access
+        return "pass", "", text, access
 
-    path = item.source
+    path, fetched = item.source, ""
     if item.kind == "url":
         copies = saved_copies(item.source, calls)
         if not copies and fetched_by_webfetch(item.source, calls):
-            return "unconfirmed", f"{item.source} came from WebFetch, a summary; fetch it with fetch-source.py and cite the saved file", ""
+            return "unconfirmed", f"{item.source} came from WebFetch, a summary; fetch it with fetch-source.py and cite the saved file", "", "WebFetch"
         if not copies:
-            return "fail", f"fetch-source.py never saved {item.source}", ""
+            return "fail", f"fetch-source.py never saved {item.source}", "", ""
         path = copies[-1]
+        head = file_lines(path, calls)
+        stamp = {k: v for k, v in (re.match(r"(fetched|modified): (.*)", head.get(n, "")).groups()
+                                   for n in range(1, 5) if re.match(r"(fetched|modified): ", head.get(n, "")))}
+        fetched = f"fetch-source.py at {when(stamp.get('fetched', ''))}, page modified {stamp.get('modified', 'unknown')}; "
     if any(names_path(w, path) for w in written):
-        return "fail", f"the agent wrote {path} itself", ""
+        return "fail", f"the agent wrote {path} itself", "", ""
     lines = file_lines(path, calls)
     if not lines:
-        return "fail", f"no Read or Grep call returned lines of {path}", ""
+        return "fail", f"no Read or Grep call returned lines of {path}", "", fetched
     text, missing = cited(lines, item.lines)
     if text is None:
-        return "fail", f"lines {missing[:3]} of {path} never appear in a Read or Grep result", ""
-    return "pass", "", text
+        return "fail", f"lines {missing[:3]} of {path} never appear in a Read or Grep result", "", fetched
+    reader = reader_of(path, item.lines, calls)
+    read = f"{reader.name} at {when(reader.at)}" if reader else "read in pieces"
+    access = fetched + read + ("" if item.kind == "url" else f", {version_of(reader.input.get('file_path', path) if reader else path, caps)}")
+    return "pass", "", text, access
+
+
+def lint(receipt: Receipt, texts: list[str]) -> list[str]:
+    """Advisory findings, in a stable order: analysis words in a summary
+    (outside quotes), and quoted text that isn't in the cited lines: text in
+    quotation marks or backticks in a summary, and in quotation marks in the
+    claim. They never fail a receipt; --lint writes them into
+    it, and the lead reads them beside the evidence."""
+    findings = []
+    for n, (item, text) in enumerate(zip(receipt.evidence, texts), 1):
+        quotes = [next(g for g in m.groups() if g) for m in QUOTED.finditer(item.summary)]
+        bare = QUOTED.sub(" ", item.summary).lower()
+        for kind, words in NEUTRALITY.items():
+            for word in words:
+                if re.search(rf"\b{re.escape(word)}\b", bare):
+                    findings.append(f"evidence {n} summary: {word!r} ({kind})")
+        for q in quotes:
+            if q not in text:
+                findings.append(f"evidence {n} summary: quote {q!r} isn't in the cited lines")
+    if receipt.evidence:
+        for m in CLAIM_QUOTED.finditer(receipt.claim):
+            q = next(g for g in m.groups() if g)
+            if not any(q in t for t in texts):
+                findings.append(f"claim: quote {q!r} isn't in any cited lines")
+    return findings
 
 
 def check_receipt(receipt: Receipt, calls: list[ToolCall], rows: list[MethodRow] = ()) -> Result:
@@ -530,11 +644,16 @@ def check_receipt(receipt: Receipt, calls: list[ToolCall], rows: list[MethodRow]
     caps = captures(reads)
     result = Result("pass")
     for item in receipt.evidence:
-        status, why, text = check_item(item, reads, written, caps)
+        status, why, text, access = check_item(item, reads, written, caps)
         result.status = max(result.status, status, key=STATUSES.index)
         result.texts.append(text)
+        result.access.append(access)
         if why:
             result.reasons.append(why)
+    result.lint = lint(receipt, result.texts)
+    if tuple(result.lint) != receipt.lint:
+        result.status = "fail"
+        result.reasons.append("the receipt's lint field doesn't match what --lint finds now: run --lint and keep what it writes")
     absences = {caps[i.capture].command for i in receipt.evidence if i.hits == 0 and i.capture in caps}
     if receipt.stakes == "high" and len(absences) == 1:
         result.status = "fail"
@@ -735,8 +854,22 @@ Fields:
 - `evidence`: a list of items. An `unresolved` receipt may have none: it claims
   nothing, and its marker stays.
 
-Cite where the evidence is; never copy it. The checker reads the cited lines
-back out of your transcript and shows them beside your claim. Evidence items:
+Each evidence item is a citation: point at where the material is, and give a
+`summary` of it. The checker reads the cited lines back out of your transcript
+and shows them beside your claim, with how and when you accessed them.
+
+The `summary` (required) describes the cited material, dry and neutral, the way
+an abstract describes a paper. It may quote: put the source's exact words in
+"double quotes" or `backticks`. It holds no analysis: no deduction ("so",
+"because"), no verdict ("confirms", "proves"), no opinion ("safe", "bug"), and
+nothing about why it matters to the claim. That belongs in the claim.
+
+Before you return, run `{checker} --lint <your receipts file>`. It writes
+advisory findings into each receipt: analysis words in a summary, and quoted
+text that isn't in the cited lines. Fix them, or keep them if you stand by
+them; the lead reads what you kept. Don't edit the lint field by hand.
+
+Evidence items (each also has a "summary"):
 - `{{"kind": "file", "source": "<path>", "lines": "330-334"}}`: you read those
   lines of that file with Read (or found them with Grep). Use the line numbers
   Read showed you.
@@ -776,14 +909,44 @@ write files never count, and a file you wrote yourself is not evidence.
 # Report
 
 def side_by_side(receipt: Receipt, result: Result) -> str:
+    """A receipt as the lead reads it: the claim, then each piece of
+    evidence as a citation (the agent's summary, how and when the material
+    was accessed, and the checker's own copy of it), then any findings."""
     stakes = f"  [{receipt.stakes}]" if receipt.stakes else ""
     lines = [f"{result.status.upper():11} {receipt.marker}{stakes}  {receipt.role} {receipt.verdict}",
              f"  claim:    {receipt.claim}"]
-    for item, text in zip(receipt.evidence, result.texts):
+    for item, text, access in zip(receipt.evidence, result.texts, result.access):
         lines.append(f"  evidence: {item.label()}")
+        lines.append(f"  summary:  {item.summary}")
+        if access:
+            lines.append(f"  accessed: {access}")
         lines += [f"            | {t}" for t in text.splitlines()]
+    lines += [f"  lint:     {f}  (kept by the agent)" for f in receipt.lint]
     lines += [f"  why:      {r}" for r in result.reasons]
     return "\n".join(lines)
+
+
+def write_lint(path: Path, calls: list[ToolCall], rows: list[MethodRow]) -> int:
+    """Run the lint on every receipt in `path` and write its findings into
+    each receipt's lint field, so the lead sees what the agent kept."""
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    out, total = [], 0
+    for lineno, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        data = json.loads(line)
+        result = check_receipt(Receipt.from_json({**data, "lint": []}, lineno), calls, rows)
+        data.pop("lint", None)
+        if result.lint:
+            data["lint"] = result.lint
+        out.append(json.dumps(data, ensure_ascii=False) + "\n")
+        for finding in result.lint:
+            print(f"line {lineno} ({data.get('marker', '-')}): {finding}")
+        total += len(result.lint)
+    path.write_text("".join(out), encoding="utf-8")
+    print(f"{total} lint findings written to {path}. Fix the summaries, or keep them: the lead sees what you kept.")
+    return 0
 
 
 def main() -> int:
@@ -792,6 +955,8 @@ def main() -> int:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--print-rules", action="store_true", help="print the rules for an agent's brief")
     mode.add_argument("--preflight", action="store_true", help="check the receipts file's format only")
+    mode.add_argument("--lint", action="store_true",
+                      help="write advisory findings into each receipt (an agent runs this on its own receipts)")
     mode.add_argument("--coverage", type=Path, metavar="DIR",
                       help="list high-stakes receipts in DIR/*.jsonl that no refuter receipt covers")
     who = ap.add_mutually_exclusive_group()
@@ -820,7 +985,7 @@ def main() -> int:
         errors = preflight(args.receipts)
         print("\n".join(errors) or f"{args.receipts}: format ok")
         return 2 if errors else 0
-    if not (args.agent or args.lead or args.transcript):
+    if not (args.agent or args.lead or args.transcript or args.lint):
         ap.error("say whose transcript to check: --agent, --lead or --transcript")
     if bool(args.before) != bool(args.after) or (args.before and not args.owns):
         ap.error("--before, --after and --owns go together")
@@ -829,6 +994,8 @@ def main() -> int:
         transcript = args.transcript
     elif not args.session:
         ap.error("no session id: pass --session or set CLAUDE_CODE_SESSION_ID")
+    elif args.lint and not (args.agent or args.lead):
+        transcript = own_transcript(args.receipts, args.session)
     else:
         transcript = find_transcript(args.session, args.agent)
     try:
@@ -839,6 +1006,8 @@ def main() -> int:
 
     calls = extract_tool_calls(transcript)
     rows = parse_appendix(args.appendix) if args.appendix else []
+    if args.lint:
+        return write_lint(args.receipts, calls, rows)
     results = [(r, check_receipt(r, calls, rows)) for r in receipts]
     edits = edit_problems(receipts, calls, args.before, args.after, args.owns, args.receipts) if args.before else []
     if args.json:

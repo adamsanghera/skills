@@ -156,6 +156,27 @@ by what each would have saved in the run.
 10. **An unresolved receipt needs no evidence.** It claims nothing and its
     marker stays, so the checker passes it and lists it apart.
 
+11. **Evidence items read like citations** (added 2026-12-10, from Adam's
+    research-paper model: you may quote or summarize, but you must cite
+    with a locator, and the point is to make refuting cheap, since abuse
+    can't be prevented). Each item has:
+    - a pointer: the line-range citation of item 1;
+    - a `summary` the agent writes: dry, neutral, possibly quoting, with no
+      analysis;
+    - how and when it was accessed, which the checker derives from the
+      transcript and never takes from the agent. That covers the tool or
+      command, the access time, the git commit the file was read at
+      (recorded by the wrapper), and a page's `Last-Modified` (recorded by
+      fetch-source).
+
+    An advisory lint (`--lint`, run by the agent) flags analysis words in a
+    summary, and quoted text that isn't in the cited lines (quotation marks
+    or backticks in a summary, quotation marks in the claim). It writes its
+    findings into the receipt. The lead's check fails only when the
+    recorded findings differ from the lint's, so findings can be kept but
+    not hidden. On the run's cases it raised one finding in 580: a claim
+    that quoted its source with "the" for "The".
+
 Rejected: checking lock and commit order from cited line numbers. Line
 order isn't execution order (loops, branches, early returns, async), and
 a pass would give false confidence on the claims where being wrong costs

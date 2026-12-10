@@ -71,15 +71,16 @@ def slug_for(url: str) -> str:
     return slug[:MAX_SLUG] or "page"
 
 
-def fetch(url: str) -> tuple[str, str]:
-    """(text, content type) of `url`."""
+def fetch(url: str) -> tuple[str, str, str]:
+    """(text, content type, Last-Modified or "-") of `url`."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
         ctype = resp.headers.get_content_type()
+        modified = resp.headers.get("Last-Modified") or "-"
         body = resp.read().decode(resp.headers.get_content_charset() or "utf-8", errors="replace")
     if not ctype.startswith("text/") and ctype not in ("application/json", "application/xml"):
         raise ValueError(f"{ctype} is not text")
-    return (html_to_text(body) if ctype == "text/html" else body), ctype
+    return (html_to_text(body) if ctype == "text/html" else body), ctype, modified
 
 
 def main() -> int:
@@ -88,14 +89,15 @@ def main() -> int:
     ap.add_argument("--dir", type=Path, default=Path("sources"))
     args = ap.parse_args()
     try:
-        text, ctype = fetch(args.url)
+        text, ctype, modified = fetch(args.url)
     except (urllib.error.URLError, ValueError, TimeoutError) as e:
         print(f"fetch-source: {args.url}: {e}", file=sys.stderr)
         return 1
     args.dir.mkdir(parents=True, exist_ok=True)
     path = args.dir / f"{slug_for(args.url)}.txt"
     fetched = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    path.write_text(f"source: {args.url}\nfetched: {fetched}\ntype: {ctype}\n\n{text}", encoding="utf-8")
+    path.write_text(f"source: {args.url}\nfetched: {fetched}\nmodified: {modified}\ntype: {ctype}\n\n{text}",
+                    encoding="utf-8")
     print(SAVED_LINE.format(url=args.url, path=path), f"({text.count(chr(10))} lines)")
     return 0
 

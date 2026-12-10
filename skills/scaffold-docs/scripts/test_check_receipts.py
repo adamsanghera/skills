@@ -50,11 +50,11 @@ def transcript(*calls: tuple[str, dict, str]) -> list:
     return cr.extract_tool_calls(Path(f.name))
 
 
-def capture(command, output, cid="c-aaaaaa", cwd="/repo", call=None, exit_code=0):
+def capture(command, output, cid="c-aaaaaa", cwd="/repo", call=None, exit_code=0, rev="abc123def456"):
     """A Bash call of the wrapper and the result it prints. `call` overrides
     the Bash command, to forge or wrap one."""
     body = "".join(f"{n:6}\t{line}\n" for n, line in enumerate(output, 1)) or "(no output)\n"
-    header = ev.HEADER.format(id=cid, cwd=cwd, command=command, exit=exit_code)
+    header = ev.HEADER.format(id=cid, cwd=cwd, command=command, at="2026-12-10T15:04:05Z", rev=rev, exit=exit_code)
     bash = call or f"/repo/bin/evidence --cwd {cwd} -- {shlex.quote(command)}"
     return ("Bash", {"command": bash}, header + "\n" + body)
 
@@ -74,8 +74,10 @@ QUERY = ("mcp__db__query", {"sql": "select count(*) from orders", "database": "r
 
 
 def receipt(*evidence: dict, **fields) -> "cr.Receipt":
+    """A receipt; evidence items get a neutral summary unless they bring one."""
+    items = [{"summary": "The cited lines.", **e} for e in evidence]
     return cr.Receipt.from_json({"marker": "m", "claim": "a claim", "verdict": "verified",
-                                 "evidence": list(evidence), **fields})
+                                 "evidence": items, **fields})
 
 
 def status(rec, *calls):
@@ -223,6 +225,19 @@ class UrlCitations(unittest.TestCase):
     def test_lines_of_the_saved_copy_pass(self):
         rec = receipt({"kind": "url", "source": "https://example.com/docs/locks/", "lines": "5"})
         self.assertEqual(status(rec, FETCH, READ_SAVED), "pass")
+
+    def test_a_copy_the_lead_fetched_counts_when_read(self):
+        prefetched = ("Read", {"file_path": "/repo/sources/example-com-docs-locks.txt"},
+                      "1\tsource: https://example.com/docs/locks\n2\tfetched: 2026-12-09T08:00:00Z\n5\tRow locks are held.\n")
+        rec = receipt({"kind": "url", "source": "https://example.com/docs/locks", "lines": "5"})
+        self.assertEqual(status(rec, prefetched), "pass")
+
+    def test_a_copy_the_agent_wrote_itself_never_counts(self):
+        forged = ("Write", {"file_path": "/repo/sources/example-com-docs-locks.txt", "content": "x"}, "ok")
+        prefetched = ("Read", {"file_path": "/repo/sources/example-com-docs-locks.txt"},
+                      "1\tsource: https://example.com/docs/locks\n5\tRow locks are held.\n")
+        rec = receipt({"kind": "url", "source": "https://example.com/docs/locks", "lines": "5"})
+        self.assertEqual(status(rec, forged, prefetched), "fail")
 
     def test_saved_but_never_read_fails(self):
         rec = receipt({"kind": "url", "source": "https://example.com/docs/locks", "lines": "5"})
@@ -456,6 +471,103 @@ class Edits(unittest.TestCase):
                          ["commit-first: the claim isn't in the docs as they were; copy it exactly"])
 
 
+class Citations(unittest.TestCase):
+    """Each evidence item reads like a works-cited entry: the agent's summary,
+    plus how and when the material was accessed, derived from the transcript."""
+
+    def test_command_access_names_the_wrapper_cwd_time_and_commit(self):
+        rec = receipt({"kind": "command", "capture": "c-aaaaaa", "lines": "1"})
+        [access] = cr.check_receipt(rec, transcript(LOG)).access
+        self.assertEqual(access, "scripts/evidence in /repo at 2026-12-10 15:04 UTC, rev abc123def456")
+
+    def test_a_read_file_takes_the_commit_of_a_capture_from_its_repo(self):
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "lines": "2"})
+        [access] = cr.check_receipt(rec, transcript(READ_VALUES, LOG)).access
+        self.assertTrue(access.startswith("Read at "))
+        self.assertTrue(access.endswith("rev abc123def456"))
+        [alone] = cr.check_receipt(rec, transcript(READ_VALUES)).access
+        self.assertTrue(alone.endswith("version unknown"))
+
+    def test_url_access_names_the_fetch_and_the_page_date(self):
+        saved = ("Read", {"file_path": "/repo/sources/example-com-docs-locks.txt"},
+                 "1\tsource: https://example.com/docs/locks\n2\tfetched: 2026-12-09T08:00:00Z\n"
+                 "3\tmodified: Tue, 01 Dec 2026 10:00:00 GMT\n4\ttype: text/html\n5\tRow locks are held.\n")
+        rec = receipt({"kind": "url", "source": "https://example.com/docs/locks", "lines": "5"})
+        [access] = cr.check_receipt(rec, transcript(FETCH, saved)).access
+        self.assertIn("fetch-source.py at 2026-12-09 08:00 UTC, page modified Tue, 01 Dec 2026 10:00:00 GMT", access)
+
+    def test_tool_access_names_the_call(self):
+        rec = receipt({"kind": "tool", "tool": "mcp__db__query", "args": {"database": "replica"}})
+        [access] = cr.check_receipt(rec, transcript(QUERY)).access
+        self.assertTrue(access.startswith('mcp__db__query with {"database": "replica"'))
+
+    def test_every_item_needs_a_summary(self):
+        with self.assertRaises(ValueError):
+            cr.Receipt.from_json({"claim": "c", "verdict": "verified",
+                                  "evidence": [{"kind": "file", "source": "a", "lines": "1"}]}, 1)
+        with self.assertRaises(ValueError):
+            receipt({"kind": "file", "source": "a", "lines": "1", "summary": "  "})
+
+
+class Lint(unittest.TestCase):
+    """Advisory: findings never fail a receipt, but they can't be hidden."""
+
+    def findings(self, summary, claim="a claim", *calls):
+        rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "lines": "2-3", "summary": summary}, claim=claim)
+        return cr.check_receipt(rec, transcript(*(calls or (READ_VALUES,)))).lint
+
+    def test_a_neutral_summary_with_real_quotes_is_clean(self):
+        self.assertEqual(self.findings('Sets "maxReplicas: 40", then `maxSurge: 50%`.'), [])
+
+    def test_analysis_words_are_flagged_outside_quotes_only(self):
+        self.assertEqual(self.findings("Sets the cap to 40, so peaks are capped."),
+                         ["evidence 1 summary: 'so' (inference)"])
+        self.assertEqual(self.findings('Quotes "so it goes" nowhere.'),
+                         ["evidence 1 summary: quote 'so it goes' isn't in the cited lines"])
+        self.assertIn("evidence 1 summary: 'confirms' (verdict)", self.findings("This confirms the cap."))
+
+    def test_a_quote_not_in_the_cited_lines_is_flagged(self):
+        self.assertEqual(self.findings('Sets "maxReplicas: 50".'),
+                         ["evidence 1 summary: quote 'maxReplicas: 50' isn't in the cited lines"])
+
+    def test_backticks_in_a_claim_are_names_not_quotes(self):
+        self.assertEqual(self.findings("Two settings.", claim="`values.yaml` caps replicas."), [])
+
+    def test_a_quote_in_the_claim_must_be_in_some_cited_lines(self):
+        self.assertEqual(self.findings("Two settings.", claim='The file says "maxReplicas: 40".'), [])
+        self.assertEqual(self.findings("Two settings.", claim='The file says "replicas: 99".'),
+                         ["claim: quote 'replicas: 99' isn't in any cited lines"])
+
+    def test_findings_kept_in_the_receipt_pass_and_hidden_ones_fail(self):
+        item = {"kind": "file", "source": "orders-worker/values.yaml", "lines": "2", "summary": "Sets 40, so it caps."}
+        kept = receipt(item, lint=["evidence 1 summary: 'so' (inference)"])
+        hidden = receipt(item)
+        self.assertEqual(status(kept, READ_VALUES), "pass")
+        self.assertEqual(status(hidden, READ_VALUES), "fail")
+
+    def test_write_lint_records_findings_in_the_file(self):
+        item = {"kind": "file", "source": "orders-worker/values.yaml", "lines": "2", "summary": "Sets 40, so it caps."}
+        path = Path(tempfile.mkdtemp()) / "v-10.jsonl"
+        path.write_text(json.dumps({"claim": "c", "verdict": "verified", "evidence": [item]}) + "\n")
+        cr.write_lint(path, transcript(READ_VALUES), [])
+        [written] = cr.load_receipts(path)
+        self.assertEqual(written.lint, ("evidence 1 summary: 'so' (inference)",))
+        self.assertEqual(cr.check_receipt(written, transcript(READ_VALUES)).status, "pass")
+
+    def test_own_transcript_is_found_by_the_receipts_file_its_brief_names(self):
+        with tempfile.TemporaryDirectory() as projects:
+            subagents = Path(projects) / "-repo" / "sess" / "subagents"
+            subagents.mkdir(parents=True)
+            (Path(projects) / "-repo" / "sess.jsonl").write_text("")
+            for name, brief in (("agent-a1", "Verify 10. Write receipts/v-10.jsonl."), ("agent-a2", "Verify 11. Write receipts/v-11.jsonl.")):
+                (subagents / f"{name}.jsonl").write_text(json.dumps({"type": "user", "message": {"role": "user", "content": brief}}) + "\n")
+            saved, cr.PROJECTS = cr.PROJECTS, Path(projects)
+            try:
+                self.assertEqual(cr.own_transcript(Path("docs/p/receipts/v-11.jsonl"), "sess").name, "agent-a2.jsonl")
+            finally:
+                cr.PROJECTS = saved
+
+
 class Unresolved(unittest.TestCase):
     def test_unresolved_receipt_needs_no_evidence(self):
         self.assertEqual(status(receipt(verdict="unresolved"), READ_VALUES), "unresolved")
@@ -506,7 +618,7 @@ class Rules(unittest.TestCase):
                 self.assertIn(word, rules)
 
     def test_header_formats_agree(self):
-        header = ev.HEADER.format(id="c-abc123", cwd="/x", command="ls -la", exit=0) + "\n"
+        header = ev.HEADER.format(id="c-abc123", cwd="/x", command="ls -la", at="2026-12-10T00:00:00Z", rev="-", exit=0) + "\n"
         self.assertTrue(cr.CAPTURE_HEADER.match(header))
 
 

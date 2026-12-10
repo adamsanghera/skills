@@ -4,7 +4,8 @@
     evidence --cwd /abs/dir -- grep -rn foo python/
     evidence --cwd /abs/dir -- 'grep -rn foo python/ | grep -v _test'
 
-Prints a header (capture ID, working directory, command, exit code), then
+Prints a header (capture ID, working directory, command, when it ran, the
+git commit of the working directory, exit code), then
 the command's output with stderr merged in, one numbered line at a time.
 A receipt cites {"kind": "command", "capture": "<id>", "lines": "3-5"},
 and check-receipts.py reads those lines back out of the transcript.
@@ -28,6 +29,7 @@ error. Exits 2 when it refuses.
 """
 
 import argparse
+import datetime
 import os
 import re
 import secrets
@@ -37,7 +39,7 @@ import sys
 
 MAX_LINES = 400
 # check-receipts.py parses this header; change both together.
-HEADER = "capture {id}\ncwd {cwd}\ncommand {command}\nexit {exit}\n---"
+HEADER = "capture {id}\ncwd {cwd}\ncommand {command}\nat {at}\nrev {rev}\nexit {exit}\n---"
 SUPPRESSION = re.compile(r">\s*/dev/null|&>|\|\|\s*(true|:)|;\s*true\b|\s(-q|--quiet|--silent|--no-messages)\b")
 PRINTS_ITS_INPUT = re.compile(r"^\s*(echo|printf|cat\s*<<|yes)\b|<<")
 
@@ -48,6 +50,12 @@ def refusal(command: str) -> str | None:
     if PRINTS_ITS_INPUT.search(command):
         return "it only prints text it was given, which proves nothing"
     return None
+
+
+def revision(cwd: str) -> str:
+    """The commit checked out in `cwd`, or "-" outside a git repo."""
+    out = subprocess.run(["git", "-C", cwd, "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "-"
 
 
 def main() -> int:
@@ -67,10 +75,12 @@ def main() -> int:
         print(f"evidence: refusing {command!r}: {why}", file=sys.stderr)
         return 2
     run = ["bash", "-o", "pipefail", "-c", command] if len(argv) == 1 else argv
+    at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     proc = subprocess.run(run, cwd=args.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     lines = proc.stdout.decode("utf-8", errors="replace").splitlines()
 
-    print(HEADER.format(id="c-" + secrets.token_hex(3), cwd=args.cwd, command=command, exit=proc.returncode))
+    print(HEADER.format(id="c-" + secrets.token_hex(3), cwd=args.cwd, command=command, at=at,
+                        rev=revision(args.cwd), exit=proc.returncode))
     for n, line in enumerate(lines[:MAX_LINES], 1):
         print(f"{n:6}\t{line}")
     if len(lines) > MAX_LINES:
