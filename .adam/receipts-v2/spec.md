@@ -91,12 +91,19 @@ checker get stricter while agents fail less.
 Decided 2026-12-09 (Adam: "that sgtm let's build it"). Items are ranked
 by what each would have saved in the run.
 
-1. **Cite line ranges, and let the checker extract the text.** A file item gives
-   `"lines": "330-334"` instead of a quote. The checker finds a Read, Grep
-   or evidence-command result in the transcript that returned those
-   lines, takes the text from there, and prints it beside the claim. The
-   lead reads the checker's copy, never the agent's. Cap a citation's
-   length, or a huge range becomes the new bare path.
+1. **Cite line ranges, and let the checker extract the text.** A file or
+   saved page is cited as `"lines": "330-334"`, a command as a capture plus
+   lines of its numbered output, and a tool call by name and arguments.
+   The checker reads those lines back out of the transcript and prints
+   them beside the claim, at most 80 lines per citation. No agent-typed
+   text reaches the reader, so a fabricated or trimmed quote can't exist.
+
+   Decided 2026-12-10 against adding a short verbatim "says" phrase
+   inside the cited lines. A phrase the agent picks is a partial quote,
+   which invites misleading editorializing (Adam: "fabricated quotes is
+   much much worse than honest receipts failing"). The cost: pointing at
+   real lines that don't support the claim is caught only by the side-by-
+   side read and the refuter, as it was in v1 for real quotes.
 2. **An evidence wrapper with captures replaces `EVIDENCE=1`.**
    `scripts/evidence --cwd <abs dir> -- <cmd>` runs one command, prints a
    capture ID and its output, and refuses output suppression
