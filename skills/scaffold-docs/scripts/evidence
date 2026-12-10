@@ -36,10 +36,13 @@ import secrets
 import shlex
 import subprocess
 import sys
+from pathlib import Path
+
+# python -I leaves the script's own folder off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from receipts.formats import HEADER  # noqa: E402
 
 MAX_LINES = 400
-# check-receipts.py parses this header; change both together.
-HEADER = "capture {id}\ncwd {cwd}\ncommand {command}\nat {at}\nrev {rev}\nexit {exit}\n---"
 SUPPRESSION = re.compile(r">\s*/dev/null|&>|\|\|\s*(true|:)|;\s*true\b|\s(-q|--quiet|--silent|--no-messages)\b")
 PRINTS_ITS_INPUT = re.compile(r"^\s*(echo|printf|cat\s*<<|yes)\b|<<")
 

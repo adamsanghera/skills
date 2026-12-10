@@ -26,11 +26,13 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+# python -I leaves the script's own folder off the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from receipts.formats import SAVED, SAVED_FILE_HEADER  # noqa: E402
+
 TIMEOUT_SECONDS = 30
 MAX_SLUG = 80
 USER_AGENT = "fetch-source/1"
-# check-receipts.py parses this line; change both together.
-SAVED_LINE = "saved {url} to {path}"
 
 BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6",
               "pre", "blockquote", "section", "article", "header", "footer", "dt", "dd", "td", "th"}
@@ -96,9 +98,9 @@ def main() -> int:
     args.dir.mkdir(parents=True, exist_ok=True)
     path = args.dir / f"{slug_for(args.url)}.txt"
     fetched = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    path.write_text(f"source: {args.url}\nfetched: {fetched}\nmodified: {modified}\ntype: {ctype}\n\n{text}",
-                    encoding="utf-8")
-    print(SAVED_LINE.format(url=args.url, path=path), f"({text.count(chr(10))} lines)")
+    header = SAVED_FILE_HEADER.format(url=args.url, fetched=fetched, modified=modified, type=ctype)
+    path.write_text(header + text, encoding="utf-8")
+    print(SAVED.format(url=args.url, path=path), f"({text.count(chr(10))} lines)")
     return 0
 
 

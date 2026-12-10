@@ -2,8 +2,8 @@
 # Record a fresh transcript fixture with the installed Claude Code: a lead
 # session that hands a fixed list of tool calls to one sub-agent, in a
 # scratch repo of invented files. Writes transcripts/<claude version>/.
-# Re-run after a Claude Code upgrade; test_check_receipts.py checks every
-# recorded version. When the brief in record-prompt.md changes, delete the
+# Re-run after a Claude Code upgrade; tests/test_transcripts.py checks
+# every recorded version. When the brief in record-prompt.md changes, delete the
 # older versions' recorded/ folders: they follow the old brief. Keep real/.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -36,7 +36,7 @@ echo "recorded $out"
 
 # The scrubber keeps tool results verbatim, so a new Claude Code version
 # can put harness text where it survives. Refuse to keep a leaky recording.
-if ! python3 -I "$here/../test_check_receipts.py" FixturesArePublishable >/dev/null 2>&1; then
-  echo "record.sh: $out holds text the scrubber should have removed; see test_check_receipts.py FixturesArePublishable" >&2
+if ! (cd "$here/.." && python3 -I -m unittest discover -s tests -t . -k FixturesArePublishable) >/dev/null 2>&1; then
+  echo "record.sh: $out holds text the scrubber should have removed; see tests/test_transcripts.py FixturesArePublishable" >&2
   exit 1
 fi
