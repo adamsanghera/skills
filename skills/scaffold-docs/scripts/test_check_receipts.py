@@ -512,6 +512,25 @@ class Citations(unittest.TestCase):
 class Lint(unittest.TestCase):
     """Advisory: findings never fail a receipt, but they can't be hidden."""
 
+    def test_a_missing_or_long_range_is_flagged_not_failed(self):
+        long = ("Read", {"file_path": "/repo/big.py"}, "".join(f"{n}\tline {n}\n" for n in range(1, 201)))
+        whole = receipt({"kind": "file", "source": "big.py"})
+        wide = receipt({"kind": "file", "source": "big.py", "lines": "1-120"})
+        self.assertEqual(cr.check_receipt(whole, transcript(long)).lint,
+                         ["evidence 1: no line range; cite the lines that support the claim"])
+        self.assertEqual(cr.check_receipt(wide, transcript(long)).lint,
+                         ["evidence 1: cites 120 lines; cite the lines that support the claim"])
+        kept = receipt({"kind": "file", "source": "big.py"}, lint=["evidence 1: no line range; cite the lines that support the claim"])
+        self.assertEqual(status(kept, long), "pass")
+
+    def test_the_side_by_side_shows_at_most_the_cap(self):
+        long = ("Read", {"file_path": "/repo/big.py"}, "".join(f"{n}\tline {n}\n" for n in range(1, 201)))
+        rec = receipt({"kind": "file", "source": "big.py"}, lint=["evidence 1: no line range; cite the lines that support the claim"])
+        shown = cr.side_by_side(rec, cr.check_receipt(rec, transcript(long)))
+        self.assertIn("line 80\n", shown + "\n")
+        self.assertNotIn("line 81\n", shown + "\n")
+        self.assertIn("(120 more lines)", shown)
+
     def findings(self, summary, claim="a claim", *calls):
         rec = receipt({"kind": "file", "source": "orders-worker/values.yaml", "lines": "2-3", "summary": summary}, claim=claim)
         return cr.check_receipt(rec, transcript(*(calls or (READ_VALUES,)))).lint
@@ -632,16 +651,17 @@ class Validate(unittest.TestCase):
         self.assertIn("lines", self.bad({"kind": "file", "source": "a", "quote": "x"}))
         self.assertIn("capture", self.bad({"kind": "command", "source": "git log", "quote": "x"}))
 
-    def test_command_items_give_lines_or_zero_hits(self):
-        self.bad({"kind": "command", "capture": "c-1"})
+    def test_command_items_give_lines_or_zero_hits_not_both(self):
+        receipt({"kind": "command", "capture": "c-1"})
         self.bad({"kind": "command", "capture": "c-1", "lines": "1", "hits": 0})
         self.bad({"kind": "command", "capture": "c-1", "hits": 3})
 
-    def test_lines_must_be_a_short_range(self):
-        for lines in ("0", "5-3", "a-b", "1-81"):
+    def test_lines_must_be_a_range(self):
+        for lines in ("0", "5-3", "a-b"):
             with self.subTest(lines=lines):
                 self.bad({"kind": "file", "source": "a", "lines": lines})
-        receipt({"kind": "file", "source": "a", "lines": "1-80"})
+        receipt({"kind": "file", "source": "a", "lines": "1-500"})
+        receipt({"kind": "file", "source": "a"})
 
     def test_rejects_unknown_kind_keys_and_fields(self):
         self.bad({"kind": "quote", "source": "x"})

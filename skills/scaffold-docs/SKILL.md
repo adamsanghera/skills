@@ -215,7 +215,9 @@ from what gets checked. They come down to these points:
   source:
   - **A pointer:** a file or saved page with a line range, a command's
     capture with a line range of its numbered output, or a tool call by
-    name and arguments. One citation covers at most 80 lines.
+    name and arguments. Every citation should give a line range of at
+    most 80 lines. A missing or longer range is allowed, but the lint
+    flags it.
   - **A `summary`** of the cited material, written by the agent. It is dry
     and neutral, it may quote the source's exact words, and it holds no
     analysis. Deduction, verdicts and relevance belong in the claim.

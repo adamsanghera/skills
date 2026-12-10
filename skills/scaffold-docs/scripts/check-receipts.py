@@ -91,7 +91,10 @@ KINDS = ("file", "url", "command", "tool")
 VERDICTS = ("verified", "disproved", "unresolved")
 ROLES = ("verifier", "refuter")
 STAKES = ("high", "normal")
-MAX_SPAN = 80  # lines one citation may cover, so a huge range can't stand in for a bare path
+# Past this many lines (or with no range at all) a citation is flagged by
+# the lint: a huge range stands in for a bare path and leaves the reader to
+# find the support. The side-by-side shows at most this many lines of one.
+MAX_SPAN = 80
 STATUSES = ["pass", "unconfirmed", "fail"]  # best to worst, for one evidence item
 # A receipt is also "unresolved" when it claims nothing (see check_receipt).
 OK_STATUSES = {"pass", "unresolved"}
@@ -103,7 +106,7 @@ COUNTING = re.compile(r"(?i)\bwc\s+-l\b|\bcount\s*\(|\s-c\b")
 SUPPRESSION = re.compile(r">\s*/dev/null|&>|\|\|\s*(true|:)|;\s*true\b|\s(-q|--quiet|--silent|--no-messages)\b")
 
 # What each kind of evidence item carries. hits replaces lines for a command.
-REQUIRED = {"file": {"source", "lines", "summary"}, "url": {"source", "lines", "summary"},
+REQUIRED = {"file": {"source", "summary"}, "url": {"source", "summary"},
             "command": {"capture", "summary"}, "tool": {"tool", "summary"}}
 ALLOWED = {"file": {"source", "lines", "summary"}, "url": {"source", "lines", "summary"},
            "command": {"capture", "lines", "hits", "summary"}, "tool": {"tool", "args", "lines", "summary"}}
@@ -175,16 +178,14 @@ class Evidence:
         missing = REQUIRED[kind] - set(item)
         if missing:
             raise ValueError(f"line {lineno}: {kind} item needs {sorted(missing)}")
-        if kind == "command" and ("lines" in item) == ("hits" in item):
-            raise ValueError(f"line {lineno}: a command item gives lines, or \"hits\": 0 for a search that found nothing")
+        if kind == "command" and "lines" in item and "hits" in item:
+            raise ValueError(f"line {lineno}: a command item gives lines, or \"hits\": 0 for a search that found nothing, not both")
         if "hits" in item and item["hits"] != 0:
             raise ValueError(f"line {lineno}: hits is only ever 0")
         if "lines" in item:
             span = parse_lines(item["lines"])
             if span is None:
                 raise ValueError(f"line {lineno}: lines is \"N\" or \"N-M\", got {item['lines']!r}")
-            if span[1] - span[0] + 1 > MAX_SPAN:
-                raise ValueError(f"line {lineno}: cite at most {MAX_SPAN} lines per item, not {item['lines']}")
         if not str(item.get("summary", "")).strip():
             raise ValueError(f"line {lineno}: {kind} item needs a summary of the cited material")
         if "args" in item and not isinstance(item["args"], dict):
@@ -503,8 +504,11 @@ def fetched_by_webfetch(url: str, calls: list[ToolCall]) -> bool:
     return any(c.name == "WebFetch" and same_url(c.input.get("url", ""), url) for c in calls)
 
 
-def cited(lines: dict[int, str], spec: str) -> tuple[str | None, list[int]]:
-    """The text of the cited lines, and which of them are missing."""
+def cited(lines: dict[int, str], spec: str | None) -> tuple[str | None, list[int]]:
+    """The text of the cited lines, and which of them are missing. With no
+    range, every line the agent saw is cited."""
+    if spec is None:
+        return "\n".join(lines[n] for n in sorted(lines)), []
     start, end = parse_lines(spec)
     missing = [n for n in range(start, end + 1) if n not in lines]
     return (None if missing else "\n".join(lines[n] for n in range(start, end + 1))), missing
@@ -529,8 +533,11 @@ def version_of(path: str, caps: dict[str, Capture]) -> str:
     return f"rev {revs[-1]}" if revs else "version unknown"
 
 
-def reader_of(path: str, spec: str, calls: list[ToolCall]) -> ToolCall | None:
-    """The Read or Grep call that returned the cited lines of `path`."""
+def reader_of(path: str, spec: str | None, calls: list[ToolCall]) -> ToolCall | None:
+    """The Read or Grep call that returned the cited lines of `path` (with
+    no range, the first that returned any)."""
+    if spec is None:
+        return next((c for c in calls if file_lines(path, [c])), None)
     start, end = parse_lines(spec)
     for c in calls:
         got = file_lines(path, [c])
@@ -569,10 +576,6 @@ def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: 
         # Identical calls are one query run again; its latest result counts.
         access = f"{item.tool} with {json.dumps(hits[-1].input, sort_keys=True)[:200]} at {when(hits[-1].at)}"
         result = HARNESS_NOISE.sub("", hits[-1].result).strip("\n").splitlines()
-        if not item.lines:
-            if len(result) > MAX_SPAN:
-                return "fail", f"the {item.tool} result has {len(result)} lines; cite at most {MAX_SPAN} with lines", "", access
-            return "pass", "", "\n".join(result), access
         text, missing = cited(dict(enumerate(result, 1)), item.lines)
         if text is None:
             return "fail", f"the {item.tool} result has no lines {missing[:3]}", "", access
@@ -606,12 +609,22 @@ def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: 
 
 def lint(receipt: Receipt, texts: list[str]) -> list[str]:
     """Advisory findings, in a stable order: analysis words in a summary
-    (outside quotes), and quoted text that isn't in the cited lines: text in
+    (outside quotes), a citation with no line range or more than MAX_SPAN
+    lines, and quoted text that isn't in the cited lines: text in
     quotation marks or backticks in a summary, and in quotation marks in the
     claim. They never fail a receipt; --lint writes them into
     it, and the lead reads them beside the evidence."""
     findings = []
     for n, (item, text) in enumerate(zip(receipt.evidence, texts), 1):
+        if item.hits is None:
+            span = parse_lines(item.lines) if item.lines else None
+            # A tool result has no line numbers the agent saw, so a short one
+            # is naturally cited whole.
+            if span is None:
+                if item.kind != "tool" or len(text.splitlines()) > MAX_SPAN:
+                    findings.append(f"evidence {n}: no line range; cite the lines that support the claim")
+            elif span[1] - span[0] + 1 > MAX_SPAN:
+                findings.append(f"evidence {n}: cites {span[1] - span[0] + 1} lines; cite the lines that support the claim")
         quotes = [next(g for g in m.groups() if g) for m in QUOTED.finditer(item.summary)]
         bare = QUOTED.sub(" ", item.summary).lower()
         for kind, words in NEUTRALITY.items():
@@ -891,7 +904,7 @@ Evidence items (each also has a "summary"):
 - `{{"kind": "tool", "tool": "<tool name>", "args": {{...}}}}`: another tool's
   result (an MCP query, say). `args` are input fields that pick out exactly one
   of your calls; the checker prints its result. Add `"lines": "3-9"` (counting
-  the result's lines from 1) when it's longer than {MAX_SPAN} lines.
+  the result's lines from 1) to cite part of it.
 
 A claim that states a number from the appendix, or cites its row in a
 `(source: [..., <row id>](appendix-data-sources.md))` tag, is checked by re-running
@@ -900,7 +913,9 @@ call. A different query, aggregation or pattern measures something else, so it
 can't verify or disprove the number. If the row records no method, the verdict
 is `unresolved`.
 
-One citation covers at most {MAX_SPAN} lines; cite two places as two items. Cite
+Give a line range on every citation, at most {MAX_SPAN} lines; cite two places as two
+items. A citation with no range, or a longer one, is allowed but the lint flags it,
+since it leaves the reader to find the support. Cite
 whole lines and their context, never just the part that sounds right. Calls that
 write files never count, and a file you wrote yourself is not evidence.
 """
@@ -920,7 +935,10 @@ def side_by_side(receipt: Receipt, result: Result) -> str:
         lines.append(f"  summary:  {item.summary}")
         if access:
             lines.append(f"  accessed: {access}")
-        lines += [f"            | {t}" for t in text.splitlines()]
+        shown = text.splitlines()
+        lines += [f"            | {t}" for t in shown[:MAX_SPAN]]
+        if len(shown) > MAX_SPAN:
+            lines.append(f"            | ({len(shown) - MAX_SPAN} more lines)")
     lines += [f"  lint:     {f}  (kept by the agent)" for f in receipt.lint]
     lines += [f"  why:      {r}" for r in result.reasons]
     return "\n".join(lines)
