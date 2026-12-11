@@ -12,11 +12,13 @@ from .model import MAX_SPAN, MethodRow, ROLES, Receipt, Result, STAKES, VERDICTS
 from .transcripts import ToolCall
 
 
-def rules_text() -> str:
+def rules_text(scripts: Path | None = None) -> str:
     """The receipt format and matching rules, for an agent's brief, naming
     the scripts by the absolute paths they're installed at."""
     searches = ", ".join(f"`{p}`" for p in SEARCH_PROGRAMS)
-    here = Path(__file__).resolve().parent.parent  # the scripts folder, above this package
+    # `scripts` is the folder the lead ran check-receipts.py from, so the
+    # paths match the install (~/.claude/skills/...), not a link's target.
+    here = scripts or Path(__file__).resolve().parent.parent
     checker, wrapper, fetch = here / "check-receipts.py", here / WRAPPER_NAME, here / FETCH_SOURCE
     return f"""\
 Receipts: one JSON object per line, in the receipts file your brief names.
@@ -112,10 +114,12 @@ def side_by_side(receipt: Receipt, result: Result) -> str:
 
 def write_lint(path: Path, calls: list[ToolCall], rows: list[MethodRow]) -> int:
     """Run the lint on every receipt in `path` and write its findings into
-    each receipt's lint field, so the lead sees what the agent kept."""
+    each receipt's lint field, so the lead sees what the agent kept. Also
+    report every receipt the lead's check would fail and why, so the agent
+    can fix it before returning; that part is printed, never written."""
     with open(path, encoding="utf-8") as f:
         lines = f.readlines()
-    out, total = [], 0
+    out, total, failing = [], 0, 0
     for lineno, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -128,6 +132,13 @@ def write_lint(path: Path, calls: list[ToolCall], rows: list[MethodRow]) -> int:
         for finding in result.lint:
             print(f"line {lineno} ({data.get('marker', '-')}): {finding}")
         total += len(result.lint)
+        problems = [r for r in result.reasons if not r.startswith("the receipt's lint field")]
+        if result.status not in ("pass", "unresolved") and problems:
+            failing += 1
+            for reason in problems:
+                print(f"line {lineno} ({data.get('marker', '-')}): WILL {result.status.upper()}: {reason}")
     path.write_text("".join(out), encoding="utf-8")
     print(f"{total} lint findings written to {path}. Fix the summaries, or keep them: the lead sees what you kept.")
+    if failing:
+        print(f"{failing} receipts will fail the lead's check as they stand (WILL lines above). Fix them before you return.")
     return 0

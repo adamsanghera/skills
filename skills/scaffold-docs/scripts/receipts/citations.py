@@ -54,13 +54,19 @@ def wrapper_command(call: ToolCall) -> tuple[str, str] | None:
 
 
 def captures(calls: list[ToolCall]) -> dict[str, Capture]:
-    """Every capture the transcript shows, by ID. A result counts only when
-    its header names the cwd and command the wrapper was given."""
+    """Every capture the transcript shows, by ID, from Bash calls that were
+    the wrapper alone.
+
+    The header, not the call's text, says what ran: the shell expands
+    $(...) and $VAR in a double-quoted command before the wrapper sees it,
+    so the two can differ honestly. The header can't be forged from
+    inside: the wrapper numbers every line a command prints, so the only
+    unnumbered header in its result is its own.
+    """
     out = {}
     for c in calls:
-        asked = wrapper_command(c)
-        m = CAPTURE_HEADER.search(c.result) if asked else None
-        if not m or (m.group(2), m.group(3)) != asked:
+        m = CAPTURE_HEADER.search(c.result) if wrapper_command(c) else None
+        if not m:
             continue
         lines = {}
         for line in c.result[m.end():].splitlines():

@@ -100,7 +100,7 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.print_rules:
-        print(rules_text(), end="")
+        print(rules_text(Path(__file__).absolute().parent), end="")
         return 0
     if args.coverage:
         return report_coverage(args.coverage)

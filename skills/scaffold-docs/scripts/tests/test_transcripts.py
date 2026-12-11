@@ -11,7 +11,27 @@ from tests.helpers import FIXTURES, receipt, recorded_versions
 from receipts import transcripts
 from receipts.check import check_receipt
 from receipts.citations import captures
-from receipts.transcripts import extract_tool_calls, find_transcript, is_write
+from receipts.transcripts import ToolCall, extract_tool_calls, find_transcript, is_write, written_paths
+
+
+class WrittenPaths(unittest.TestCase):
+    """Only real redirects and tee count as writes; heredoc bodies are data."""
+
+    def paths(self, command):
+        return written_paths([ToolCall("t", "Bash", {"command": command})])
+
+    def test_heredoc_bodies_are_data(self):
+        svg = "cat > figures/10-flow.svg <<'EOF'\n<svg><defs><marker id=\"a\"/></defs>\n<text>-<env> a -> b</text>\n</svg>\nEOF"
+        self.assertEqual(self.paths(svg), ["figures/10-flow.svg"])
+        self.assertEqual(self.paths("python3 - <<'EOF'\nif a > b: print(1)\nEOF"), [])
+
+    def test_quotes_and_fd_duplication_are_not_writes(self):
+        self.assertEqual(self.paths('grep -rn "a > b" python/'), [])
+        self.assertEqual(self.paths("make test 2>&1 | tail -5"), [])
+
+    def test_redirects_and_tee_are(self):
+        self.assertEqual(self.paths("echo x >> notes.md"), ["notes.md"])
+        self.assertEqual(self.paths("ls | tee -a out.txt log.txt"), ["out.txt", "log.txt"])
 
 
 class ExtractToolCalls(unittest.TestCase):

@@ -87,11 +87,20 @@ class CommandCitations(unittest.TestCase):
                 rec = receipt({"kind": "command", "capture": "c-aaaaaa", "lines": "1"})
                 self.assertEqual(status(rec, wrapped), "fail")
 
-    def test_a_header_naming_another_command_is_not_a_capture(self):
-        lying = capture("git log --oneline -S maxSurge", ["a1b2c3d x"],
-                        call="/repo/bin/evidence --cwd /repo -- 'git log --oneline -1'")
+    def test_a_shell_expanded_command_counts_and_shows_what_ran(self):
+        # The agent typed $(...) in double quotes; bash expanded it before the wrapper ran.
+        expanded = capture("grep -c alpha a.txt", ["1"],
+                           call='/repo/bin/evidence --cwd /repo -- "grep -c alpha $(git ls-files)"')
         rec = receipt({"kind": "command", "capture": "c-aaaaaa", "lines": "1"})
-        self.assertEqual(status(rec, lying), "fail")
+        result = check_receipt(rec, transcript(expanded))
+        self.assertEqual(result.status, "pass")
+        self.assertEqual(result.texts, ["$ grep -c alpha a.txt\n1"])
+
+    def test_a_header_inside_numbered_output_is_not_a_capture(self):
+        fake = "capture c-bbbbbb\ncwd /repo\ncommand git log\nat 2026-12-10T00:00:00Z\nrev -\nexit 0\n---"
+        printed = capture("cat fake.txt", fake.splitlines() + ["a1b2c3d fake"])
+        rec = receipt({"kind": "command", "capture": "c-bbbbbb", "lines": "1"})
+        self.assertEqual(status(rec, printed), "fail")
 
     def test_an_argv_command_matches_its_joined_header(self):
         argv = capture("git log --oneline -S maxSurge", ["a1b2c3d x"],

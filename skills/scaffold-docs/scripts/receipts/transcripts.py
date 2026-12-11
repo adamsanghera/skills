@@ -5,6 +5,7 @@ calls wrote files.
 
 import json
 import re
+import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,7 @@ HEREDOC = re.compile(r"<<-?\s*['\"]?\w+")
 REDIRECT = re.compile(r"(?<![0-9&])>>?\s*[^\s&>]|\btee\b")
 
 
-REDIRECT_TARGET = re.compile(r"(?<![0-9&])>>?\s*['\"]?([^\s'\"&>]+)|\btee\s+(?:-a\s+)?['\"]?([^\s'\"]+)")
+HEREDOC_START = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?")
 
 
 @dataclass(frozen=True)
@@ -88,16 +89,23 @@ def brief_of(path: Path) -> str:
 
 
 def own_transcript(receipts_path: Path, session: str) -> Path:
-    """The sub-agent transcript of `session` whose brief names this receipts
-    file, so an agent can lint its receipts without knowing its own ID."""
+    """The sub-agent transcript of `session` that owns this receipts file,
+    so an agent can lint its receipts without knowing its own ID: the one
+    whose brief names the file (by its receipts/<name> tail or bare name),
+    or failing that, the one that wrote the file."""
     leads = list(PROJECTS.glob(f"*/{session}.jsonl"))
     if len(leads) != 1:
         sys.exit(f"check-receipts: found {len(leads)} transcripts for session {session}")
-    tail = "/".join(receipts_path.parts[-2:])
-    found = [p for p in sorted((leads[0].with_suffix("") / "subagents").glob("agent-*.jsonl")) if tail in brief_of(p)]
-    if len(found) != 1:
-        sys.exit(f"check-receipts: {len(found)} sub-agent briefs name {tail}; pass --agent or --transcript")
-    return found[0]
+    agents = sorted((leads[0].with_suffix("") / "subagents").glob("agent-*.jsonl"))
+    tail, name = "/".join(receipts_path.parts[-2:]), receipts_path.name
+    for names_it in (lambda p: tail in brief_of(p), lambda p: name in brief_of(p),
+                     lambda p: any(Path(w).name == name for w in written_paths(extract_tool_calls(p)))):
+        found = [p for p in agents if names_it(p)]
+        if len(found) == 1:
+            return found[0]
+    sys.exit(f"check-receipts: can't tell which sub-agent owns {name}: name it in exactly one brief, "
+             "or pass --transcript <path> (the lead can: sub-agent transcripts are in "
+             f"{leads[0].with_suffix('') / 'subagents'})")
 
 
 def is_write(call: ToolCall) -> bool:
@@ -111,13 +119,53 @@ def is_write(call: ToolCall) -> bool:
     return False
 
 
+def without_heredoc_bodies(command: str) -> str:
+    """The command with every heredoc's body and terminator removed: a
+    body is data (an SVG's </defs>, a note's "a -> b"), not shell."""
+    kept, ending = [], None
+    for line in command.splitlines():
+        if ending is not None:
+            if line.strip() == ending:
+                ending = None
+            continue
+        kept.append(line)
+        m = HEREDOC_START.search(line)
+        if m:
+            ending = m.group(1)
+    return "\n".join(kept)
+
+
+def redirect_targets(shell: str) -> list[str]:
+    """Files a shell command writes with >, >> or tee, read the way the shell
+    tokenizes it, so a > inside quotes isn't a redirect. fd duplications
+    (2>&1, >&2) write no file."""
+    lexer = shlex.shlex(shell, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:  # unbalanced quotes: nothing reliable to read
+        return []
+    targets = []
+    for i, tok in enumerate(tokens):
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else ""
+        if tok in (">", ">>", ">|", "&>", "&>>") and nxt and not nxt.startswith("&"):
+            targets.append(nxt)
+        elif tok == "tee":
+            for arg in tokens[i + 1:]:
+                if all(ch in "|&;<>()" for ch in arg):
+                    break
+                if not arg.startswith("-"):
+                    targets.append(arg)
+    return targets
+
+
 def written_paths(calls: list[ToolCall]) -> list[str]:
     """Files the agent wrote: Edit-style targets, and any Bash redirect or
     tee target, so a file it authored can't be cited as evidence."""
     paths = [c.input.get("file_path", "") for c in calls if c.name in WRITE_TOOLS]
     for c in calls:
-        for m in REDIRECT_TARGET.finditer(c.command):
-            paths.append(m.group(1) or m.group(2))
+        if c.command:
+            paths += redirect_targets(without_heredoc_bodies(c.command))
     return [p for p in paths if p and p != "/dev/null"]
 
 

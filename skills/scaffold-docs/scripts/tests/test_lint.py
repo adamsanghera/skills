@@ -1,5 +1,7 @@
 """Tests for receipts/lint.py."""
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -75,6 +77,33 @@ class Lint(unittest.TestCase):
         [written] = load_receipts(path)
         self.assertEqual(written.lint, ("evidence 1 summary: 'so' (inference)",))
         self.assertEqual(check_receipt(written, transcript(READ_VALUES)).status, "pass")
+
+    def test_own_transcript_falls_back_to_the_agent_that_wrote_the_file(self):
+        def line(kind, content):
+            return json.dumps({"type": kind, "message": {"role": kind, "content": content}}) + "\n"
+        write = [{"type": "tool_use", "id": "w", "name": "Write",
+                  "input": {"file_path": "/docs/p/receipts/r-3x.jsonl", "content": "{}"}}]
+        with tempfile.TemporaryDirectory() as projects:
+            subagents = Path(projects) / "-repo" / "sess" / "subagents"
+            subagents.mkdir(parents=True)
+            (Path(projects) / "-repo" / "sess.jsonl").write_text("")
+            (subagents / "agent-a1.jsonl").write_text(line("user", "Refute the 3x claims.") + line("assistant", write))
+            (subagents / "agent-a2.jsonl").write_text(line("user", "Verify 11."))
+            saved, transcripts.PROJECTS = transcripts.PROJECTS, Path(projects)
+            try:
+                self.assertEqual(own_transcript(Path("receipts/r-3x.jsonl"), "sess").name, "agent-a1.jsonl")
+            finally:
+                transcripts.PROJECTS = saved
+
+    def test_write_lint_reports_receipts_that_will_fail(self):
+        item = {"kind": "file", "source": "never-read.md", "lines": "1", "summary": "A line."}
+        path = Path(tempfile.mkdtemp()) / "v-10.jsonl"
+        path.write_text(json.dumps({"claim": "c", "verdict": "verified", "marker": "m", "evidence": [item]}) + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            write_lint(path, transcript(READ_VALUES), [])
+        self.assertIn("WILL FAIL: no Read or Grep call returned lines of never-read.md", out.getvalue())
+        self.assertIn("1 receipts will fail", out.getvalue())
 
     def test_own_transcript_is_found_by_the_receipts_file_its_brief_names(self):
         with tempfile.TemporaryDirectory() as projects:

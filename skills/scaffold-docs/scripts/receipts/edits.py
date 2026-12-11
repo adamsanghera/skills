@@ -34,7 +34,9 @@ def edit_problems(receipts: list[Receipt], calls: list[ToolCall], before: Path, 
     - Each verdict must match the doc: verified means the marker is gone,
       unresolved means it's still there, disproved means the claim's text
       is no longer there.
-    - Each receipt's claim must appear in the owned docs as they were.
+    - Each receipt's claim must appear in the owned docs as they were, or,
+      for a sentence the agent wrote while correcting the doc, as they are
+      now. A new sentence can be verified or unresolved, not disproved.
     """
     tree = after.resolve()
     own = {(o if o.is_absolute() else after / o).resolve() for o in owns} | {receipts_path.resolve()}
@@ -58,7 +60,10 @@ def edit_problems(receipts: list[Receipt], calls: list[ToolCall], before: Path, 
     for r in receipts:
         claim = squash(r.claim)
         if not any(claim in squash(t) for t in was.values()):
-            problems.append(f"{r.marker}: the claim isn't in the docs as they were; copy it exactly")
+            if not any(claim in squash(t) for t in now.values()):
+                problems.append(f"{r.marker}: the claim isn't in the docs, as they were or as they are; copy it exactly")
+            elif r.verdict == "disproved":
+                problems.append(f"{r.marker}: the claim is a sentence the agent added, so it can't be disproved")
             continue
         if r.marker in markers_before:
             if r.verdict == "verified" and r.marker in markers_after:

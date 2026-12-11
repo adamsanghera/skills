@@ -1,6 +1,7 @@
 """Tests for receipts/report.py."""
 
 import unittest
+from pathlib import Path
 
 from receipts.absence import SEARCH_PROGRAMS
 from receipts.formats import CAPTURE_HEADER, HEADER, WRAPPER_NAME
@@ -9,6 +10,11 @@ from receipts.report import rules_text
 
 
 class Rules(unittest.TestCase):
+    def test_rules_name_the_scripts_where_they_were_run_from(self):
+        rules = rules_text(Path("/home/u/.claude/skills/scaffold-docs/scripts"))
+        self.assertIn("/home/u/.claude/skills/scaffold-docs/scripts/evidence --cwd", rules)
+        self.assertIn("/home/u/.claude/skills/scaffold-docs/scripts/check-receipts.py --preflight", rules)
+
     def test_rules_name_every_constant_they_describe(self):
         rules = rules_text()
         for word in (*VERDICTS, *ROLES, *STAKES, *KINDS, *SEARCH_PROGRAMS, WRAPPER_NAME, str(MAX_SPAN)):

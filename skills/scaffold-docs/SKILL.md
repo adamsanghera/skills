@@ -498,9 +498,13 @@ A marker deleted by a sub-agent stays deleted only after the lead:
    neighbouring one: confirming the numbers doesn't confirm why they are
    what they are.
 3. **Sends every `high` claim to a refuter**: a fresh sub-agent given the
-   claim, its receipt and the sources, told to find the strongest reason
-   it is wrong and to write a refuter receipt for every claim it attacks,
-   survivors included. Then run `--coverage`: a claim it lists was never
+   claim and the paths of its sources, told to find the strongest reason
+   it is wrong. It writes a refuter receipt for every claim it attacks,
+   survivors included. Don't give it the verifier's receipt: ready-made
+   citations invite it to reuse them instead of reading for itself. Do
+   name the claim's weakest link (the step an inference rests on, the
+   number nobody reproduced), since an unsteered refuter on a sound doc
+   spends a lot to find nitpicks. Then run `--coverage`: a claim it lists was never
    attacked, whatever the refuter's report says. This is the only step that
    catches a wrong inference from a source that was read correctly. A
    commit releases row locks, and a launch date is not a founding date.

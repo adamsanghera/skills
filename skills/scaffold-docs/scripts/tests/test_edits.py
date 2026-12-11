@@ -55,13 +55,22 @@ class Edits(unittest.TestCase):
         self.assertIn("retries: disproved, but the claim still reads the same", problems)
         self.assertIn("peak: unresolved, but the marker was removed", problems)
 
+    def test_a_sentence_added_while_correcting_can_have_a_receipt(self):
+        after = self.BEFORE.replace("It retries three times.", "It retries five times, then gives up.")
+        new = receipt(marker="retries", claim="It retries five times, then gives up.")
+        old = receipt(marker="retries", claim="It retries three times.", verdict="disproved")
+        self.assertEqual(self.problems([old, new], after), [])
+        wrong = receipt(marker="retries", claim="It retries five times, then gives up.", verdict="disproved")
+        self.assertIn("retries: the claim is a sentence the agent added, so it can't be disproved",
+                      self.problems([old, wrong], after))
+
     def test_a_paraphrased_claim_fails_but_line_wrapping_doesnt(self):
         wrapped = receipt(marker="commit-first", claim="The worker commits\nbefore the slow call.")
         paraphrase = receipt(marker="commit-first", claim="The worker commits first.")
         after = self.BEFORE.replace(" NOTE(unverified:commit-first)", "")
         self.assertEqual(self.problems([wrapped], after), [])
         self.assertEqual(self.problems([paraphrase], after),
-                         ["commit-first: the claim isn't in the docs as they were; copy it exactly"])
+                         ["commit-first: the claim isn't in the docs, as they were or as they are; copy it exactly"])
 
 
 if __name__ == "__main__":
