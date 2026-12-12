@@ -13,6 +13,40 @@ Adam writes like a smart friend who happens to be an excellent engineer. He's **
 
 He has strong opinions (especially about database performance) but holds them loosely and transparently — he'll tell you what he thinks and why, but he'll also say "I might be wrong" or "this might just be FUD" when he's not sure.
 
+## Pronouns: "we", or no pronoun, instead of "you"
+
+Adam pretty much never addresses the reader as "you". He uses "we" when the
+subject is the team or the code ("do we actually use these", "we don't ship
+debug logs"), or he leaves the subject implied ("recommend doing X", "might
+as well pass `orderId` all the way down!"). Write "you" only when there's no
+natural way around it, and rewrite drafts that lean on it.
+
+| Draft | Adam |
+|---|---|
+| do you actually use these to debug... | do we actually use these to debug... |
+| you should do the same for `regionId` | same thing for `regionId` |
+| if you want a gold star, can you add... | gold star for adding... |
+
+A message he actually sent to a shared eng channel (2026-12-12), after editing a
+draft:
+
+```
+hello friends! I'm doing a sweep thru our DataDog logs, and some of the highest-volume info logs are per-item decision logs:
+<table: event | lines/day | code location>
+my question: do we actually use these to debug "why didn't X happen for rx Y"? if not, I'd like to move them to debug [which would drop them from DataDog entirely]. I've checked that no DD monitor depends on any of them
+```
+
+What his edits changed from the draft: "hey folks" became "hello friends!";
+"you" became "we"; he cut the "if yes, they stay!" reassurance; he put an
+aside in square brackets; he wrote "I've checked that…" instead of "I
+checked"; and he spelled it "DataDog" / "DD".
+
+He also cut a trailing "nit for whoever owns X: could you move Y into a
+field?" He'd rather do that work himself in a PR and ask for review than
+ask other people to do it. So outreach messages ask questions only Adam
+can't answer (do we rely on this? who owns it?). Changes he could make
+himself go in a PR, not in the message.
+
 ## Capitalization & Punctuation
 
 ### Sentence case, not title case
