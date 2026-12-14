@@ -12,7 +12,12 @@ somewhere else.
 
 - **scaffold-docs** - Build a documentation tree to map a large or fuzzy
   problem space before implementation planning begins. Upstream of
-  `/create-spec`.
+  `/create-spec`. Verifies claims with `gather-evidence`.
+- **gather-evidence** - Make "I checked" claims checkable: receipts cite
+  evidence by line range, and `check-receipts.py` checks each citation
+  against the writing agent's transcript. Ships an evidence wrapper for
+  commands and a page fetcher. Use for verification by sub-agents,
+  fact-checking, and anywhere a claim needs receipts.
 - **create-spec** (`/create-spec`) - Create implementation specs with
   investigation, design decisions, and PR stack plans. Outputs to
   `.adam/{feature}/spec.md`

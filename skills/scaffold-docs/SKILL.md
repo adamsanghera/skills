@@ -33,6 +33,9 @@ a directory tree that serves as scaffolding for the eventual
   problem?"         the plan"        it"
 ```
 
+Verification inside a tree goes through `/gather-evidence`: see
+"Verifying claims: gather-evidence" below.
+
 ## Project Root
 
 By default, docs live in `docs/{project}/`. This keeps investigation
@@ -48,8 +51,8 @@ docs/{project}/
 ├── scratch.md
 ├── appendix-data-sources.md
 ├── figures/                        # SVG visual guides, named {doc-stem}-{what}.svg
-├── receipts/                       # {task}.jsonl per sub-agent task, lead.jsonl (see Receipts)
-├── sources/                        # web pages saved by fetch-source.py, for receipts to cite
+├── receipts/                       # {task}.jsonl per sub-agent task, lead.jsonl (see gather-evidence)
+├── sources/                        # web pages saved by gather-evidence's fetch-source.py
 │
 ├── {N}0-{series-name}.md          # Series index (every series gets one)
 ├── {N}1-{topic}.md                # Topic docs within the series
@@ -190,113 +193,42 @@ Spell markers exactly as the table does. A drifted spelling such as
 forms. `scripts/lint-markers.py docs/{project}` lists misspelled markers
 and counts open ones; run it before any "no open markers" claim.
 
-## Receipts
+## Verifying claims: gather-evidence
 
-Whoever verifies a claim or resolves a marker, sub-agent or lead, writes a
-receipt for it: one JSON line that points at its evidence. A script then
-checks each receipt against the transcript of the agent that wrote it, and
-prints the cited lines, copied out of the transcript, beside the claim. This exists because agents report checks they never ran, cite docs
-they never opened, and quote pages that don't say it, and their final
-reports read the same either way.
+Every claim this skill verifies, and every marker it resolves, goes
+through the `gather-evidence` skill (`../gather-evidence/SKILL.md`). Read
+it before the first verification pass. It owns the receipt format, the
+evidence wrapper, `fetch-source.py`, the checker, the refuter procedure
+and the list of high-stakes kinds, and none of that is repeated here. Its
+scripts are at `../gather-evidence/scripts/`, which this file calls `GE`.
+What follows is how a doc tree uses it.
 
-```json
-{"marker": "peak-overlap", "claim": "Peaks above maxReplicas come from rollout overlap.", "verdict": "verified", "stakes": "high", "evidence": [{"kind": "file", "source": "orders-worker/values.yaml", "lines": "12-17"}, {"kind": "command", "capture": "c-3f9a2b", "lines": "1"}, {"kind": "command", "capture": "c-77d01e", "hits": 0}, {"kind": "command", "capture": "c-9b44c2", "hits": 0}]}
-```
-
-The format, and every rule the checker applies, live in the checker:
-`scripts/check-receipts.py --print-rules` prints them. Every brief that
-asks for receipts includes that output verbatim, so a brief can't drift
-from what gets checked. They come down to these points:
-
-- `claim` is the claim exactly as the doc states it, and `verdict` is
-  `verified`, `disproved` (the doc was corrected) or `unresolved` (the
-  marker stays). An unresolved receipt needs no evidence.
-- Each evidence item is a citation, the way a research paper cites a
-  source:
-  - **A pointer:** a file or saved page with a line range, a command's
-    capture with a line range of its numbered output, or a tool call by
-    name and arguments. Every citation should give a line range of at
-    most 80 lines. A missing or longer range is allowed, but the lint
-    flags it.
-  - **A `summary`** of the cited material, written by the agent. It is dry
-    and neutral, it may quote the source's exact words, and it holds no
-    analysis. Deduction, verdicts and relevance belong in the claim.
-  - **How and when it was accessed:** derived by the checker from the
-    transcript, never typed. That covers the tool or command, the access
-    time, the git commit the file was read at, and a fetched page's
-    `Last-Modified`.
-
-  The checker reads the cited lines back out of the transcript and prints
-  them under the summary. The refuter's job is then a short read: do these
-  lines say what the summary says, and does that support the claim?
-- A claim of absence gives `"hits": 0` from a real search that hides
-  nothing. A high-stakes absence needs two searches with different
-  patterns.
-- Commands run through `scripts/evidence --cwd <abs dir> -- <command>`,
-  alone, with no `cd` before it and no pipe after it. It numbers the
-  output and prints a capture ID. It keeps no shared state, so many agents
-  can run it at once. The checker ignores every other Bash call, and every
-  call that writes a file.
-- WebFetch is fine for skimming, but never receipt evidence: it returns a
-  model's summary. Fetch every page a receipt will cite with
-  `scripts/fetch-source.py <url> --dir sources/`, which saves its text, and
-  read the saved file. Delete saved pages the docs don't end up citing.
-- A number from the appendix is checked by re-running its recorded
-  method exactly. A different query, aggregation or pattern can neither
-  verify nor disprove it, and a number with no recorded method can only be
-  `unresolved`. So record each number's method in the appendix when you
-  take it.
-- Refuters write receipts too, with `"role": "refuter"`: one for every
-  claim they attack, including the ones that survive.
-- Agents run `scripts/check-receipts.py --preflight <file>` and then
-  `--lint <file>` before they return. Preflight checks format only. The
-  lint is advisory: it flags analysis words in a summary, and quoted text
-  (in a summary or the claim) that isn't in the cited lines. It writes its
-  findings into the receipt. The agent fixes them or keeps them, and the
-  lead's check fails only if the recorded findings differ from what the
-  lint finds, so findings can be kept but not hidden. Kept findings print
-  beside the evidence, which is where the lead looks first.
-
-Receipts go in `receipts/{writer}.jsonl` beside `scratch.md`: one file
-per sub-agent task, and `receipts/lead.jsonl` for the lead.
-
-**Stakes.** The lead decides each marker's stakes when it writes the
-brief, so the sub-agent knows how hard to dig. These kinds are always
-`high`. A tree's `documentation-plan.md` can add kinds but not remove any:
-
-- Strong guarantees or claims about correctness and ordering: control-flow
-  semantics, what is or isn't a critical region under concurrency (locks,
-  transactions), error handling and disaster recovery. ("The status
-  update commits before the slow call, so no row lock is held during it.")
-- Claims about our own code or infra. ("orders-worker runs 40 replicas
-  at peak.")
-- Compliance and vendor facts. ("The vendor retains logs for 30 days.")
-- Claims of absence. ("Nothing else writes to this table.")
-
-A `high` claim gets a refuter (see Resolving markers), so its sub-agent
-should read the source itself rather than infer from a neighbour, and
-search for an absence with more than one pattern.
-
-**Checking.** Run the checker as soon as an agent's receipts exist:
+- **A receipt resolves a marker.** Its `marker` is the marker's ID, and its
+  `claim` is the doc's sentence, copied word for word. `verified` means
+  the marker comes out, `disproved` means the doc was corrected, and
+  `unresolved` means the marker stays.
+- **Files live in the tree.** Receipts go in `receipts/{task}.jsonl`, one
+  per sub-agent task, and in `receipts/lead.jsonl`. Saved pages go in
+  `sources/`. Both sit beside `scratch.md`.
+- **Stakes are per marker.** The lead sets each marker's stakes in the
+  brief, from gather-evidence's high-stakes kinds plus any the
+  documentation plan adds under High-Stakes Claims. The plan can also
+  waive the refuter for some kinds, and nothing else skips it.
+- **The appendix is the methods table.** Every number the docs state has a
+  row in `appendix-data-sources.md` with its exact method, and the lead
+  checks with `--appendix appendix-data-sources.md`.
+- **Edits are checked against ownership.** Before any agent starts, the
+  lead copies the tree (`cp -R docs/{project} /tmp/{project}-before`). It
+  then checks each agent with `--before`, `--after` and an `--owns` for
+  every file in that agent's brief.
 
 ```bash
-cp -R docs/{project} /tmp/{project}-before     # once, before any agent starts
-scripts/check-receipts.py receipts/{task}.jsonl --agent <agentId> --appendix appendix-data-sources.md \
+GE=../gather-evidence/scripts      # relative to this skill's folder
+$GE/check-receipts.py receipts/{task}.jsonl --agent <agentId> --appendix appendix-data-sources.md \
     --before /tmp/{project}-before --after docs/{project} --owns 10-workers.md --owns 11-pools.md
-scripts/check-receipts.py receipts/lead.jsonl --lead --appendix appendix-data-sources.md
+$GE/check-receipts.py receipts/lead.jsonl --lead --appendix appendix-data-sources.md
+$GE/check-receipts.py --coverage receipts/      # once the refuters are done
 ```
-
-The `agentId` is in the Agent tool's result. `--owns` repeats the files the
-brief gave the agent. With `--before`, the checker also judges its edits:
-
-- An edit to a file the agent doesn't own fails.
-- A marker it removed needs a `verified` or `disproved` receipt.
-- Each verdict must match the doc. For `verified` the marker is gone, for
-  `unresolved` it is still there, and for `disproved` the claim changed.
-- Each claim must appear in the docs as they were. Each receipt prints as PASS,
-UNRESOLVED, FAIL or UNCONFIRMED, with its claim beside its evidence. Once
-the refuters are done, `scripts/check-receipts.py --coverage receipts/`
-lists every high-stakes claim that no refuter receipt covers.
 
 ## Investigation Tools
 
@@ -309,10 +241,11 @@ higher-quality evidence:
 - **Observability tooling**: Pull logs, metrics, traces, and dashboard
   data for runtime behavior — traffic patterns, latency, error rates,
   hot paths.
-- **Web search / `WebFetch` / `scripts/fetch-source.py`**: External
+- **Web search / `WebFetch` / `fetch-source.py`**: External
   documentation, reference implementations, vendor docs. Search and
   WebFetch to find and skim pages. Fetch any page you'll cite with
-  `fetch-source.py` (see Receipts), since WebFetch isn't receipt evidence.
+  gather-evidence's `fetch-source.py` into `sources/`, since WebFetch isn't
+  receipt evidence.
 - **Git history / `git log` / `git blame`**: Understand *why* code was
   written the way it was.
 - **Other codebases**: Reference implementations from other projects
@@ -444,17 +377,15 @@ spawn sub-agents to parallelize. Each sub-agent gets:
 - The three consistency expectations above
 - The visual-guide check: which of its docs earn a figure
 - Its markers to resolve, each with its stakes, and its receipts file
-  (`receipts/{task}.jsonl`). Say that the lead will check every receipt
-  against the sub-agent's transcript after it returns. Paste the output
-  of `scripts/check-receipts.py --print-rules` verbatim.
-- That WebFetch is fine for skimming but never counts as receipt
-  evidence: every page it cites must come from `fetch-source.py`
+  (`receipts/{task}.jsonl`), briefed the way gather-evidence describes:
+  paste `$GE/check-receipts.py --print-rules` verbatim, and say that the
+  lead will check every receipt against the sub-agent's transcript.
 
 File ownership boundaries are critical. Sub-agents that share files
 will clobber each other.
 
 Before the fan-out, fetch the pages several agents will cite (vendor or
-reference docs) into `sources/` yourself with `scripts/fetch-source.py`,
+reference docs) into `sources/` yourself with `$GE/fetch-source.py`,
 and name them in the briefs. Each agent still Reads the saved copy, so its
 own transcript shows the read, and the checker accepts the copy by its
 fetch-source header. That saves every agent fetching the same page.
@@ -482,40 +413,24 @@ merges duplicates and reindexes once.
   verified, remove the marker. If disproved, update the claim. Either
   way, write a receipt.
 
-A marker deleted by a sub-agent stays deleted only after the lead:
+A marker deleted by a sub-agent stays deleted only after the lead has
+taken its receipts through gather-evidence's steps: check them, allow one
+retry, read each claim beside its evidence, and refute the high-stakes
+ones. In a doc tree that means:
 
-1. **Runs the checker** on that sub-agent's receipts. A deletion with no
-   receipt counts as a FAIL. On any FAIL or UNCONFIRMED, send the
-   checker's output back to the same sub-agent (SendMessage, so it keeps
-   its context) and check its new receipts once. If they fail again,
-   restore the marker and log the claim in `scratch.md` as unverified.
-   Then leave the user a comment on it in galley:
+1. **A deletion with no receipt is a FAIL.** If a retry fails too, restore
+   the marker, log the claim in `scratch.md` as unverified, and leave the
+   user a comment on it in galley:
    `galley docs comments add <doc> --quote "<claim text>" -m "<checker output>"`.
-   One retry only: more would reward receipts that pass over checks that
-   were done.
-2. **Reads each claim beside its evidence.** The checker prints the cited
-   lines under the claim. Ask whether they support *this* claim, not a
-   neighbouring one: confirming the numbers doesn't confirm why they are
-   what they are.
-3. **Sends every `high` claim to a refuter**: a fresh sub-agent given the
-   claim and the paths of its sources, told to find the strongest reason
-   it is wrong. It writes a refuter receipt for every claim it attacks,
-   survivors included. Don't give it the verifier's receipt: ready-made
-   citations invite it to reuse them instead of reading for itself. Do
-   name the claim's weakest link (the step an inference rests on, the
-   number nobody reproduced), since an unsteered refuter on a sound doc
-   spends a lot to find nitpicks. Then run `--coverage`: a claim it lists was never
-   attacked, whatever the refuter's report says. This is the only step that
-   catches a wrong inference from a source that was read correctly. A
-   commit releases row locks, and a launch date is not a founding date.
-   Skip it only for kinds of claim the documentation plan waives under
-   High-Stakes Claims, which the user agrees to while seeding the tree. A
-   refuted claim goes back in the doc as `NOTE(unverified:…)` with a
+2. **A refuted claim goes back in the doc** as `NOTE(unverified:…)`, with a
    galley comment, as in step 1.
+3. **Skip the refuter only** for kinds of claim the documentation plan
+   waives under High-Stakes Claims, which the user agrees to while seeding
+   the tree.
 
-Your own claims follow the same rules: write the receipt, run the
-checker with `--lead`, and send your `high` claims to a refuter. If one
-of your receipts fails, redo the check or leave the marker.
+Your own claims follow the same rules: write the receipt, run the checker
+with `--lead`, and send your high-stakes claims to a refuter. If one of
+your receipts fails, redo the check or leave the marker.
 
 **Bias toward asking.** When investigation surfaces a decision point —
 a design tradeoff, an ambiguous requirement, a finding that could be
