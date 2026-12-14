@@ -7,6 +7,19 @@ alwaysApply: true
 Please write code **like a human will maintain it**. Code that is easier for a human
 to maintain will also be easier for an LLM to maintain.
 
+## Lean on the type system
+
+Prefer explicit types everywhere, so the type checker can prove things for us.
+When a change touches code whose types are less than explicit (`Any`,
+`**kwargs` passthroughs, a `dict[str, Any]` spread into a call, untyped
+functions, a module the type checker skips), don't follow the local convention.
+Stop and yak-shave first: make those types explicit, then make the change you
+came for. Call out each yak-shave to the reviewer (a review thread, or a line
+in the PR description) so they can tell it apart from the main change.
+
+Before trusting a type checker's silence, check that it can see the code:
+confirm it fails when you break the call on purpose.
+
 Consider maxims like the following:
 
 ## Rob Pike's 5 Rules of Programming
