@@ -11,9 +11,9 @@ from receipts.report import rules_text
 
 class Rules(unittest.TestCase):
     def test_rules_name_the_scripts_where_they_were_run_from(self):
-        rules = rules_text(Path("/home/u/.claude/skills/scaffold-docs/scripts"))
-        self.assertIn("/home/u/.claude/skills/scaffold-docs/scripts/evidence --cwd", rules)
-        self.assertIn("/home/u/.claude/skills/scaffold-docs/scripts/check-receipts.py --preflight", rules)
+        rules = rules_text(Path("/home/u/.claude/skills/gather-evidence/scripts"))
+        self.assertIn("/home/u/.claude/skills/gather-evidence/scripts/evidence --cwd", rules)
+        self.assertIn("/home/u/.claude/skills/gather-evidence/scripts/check-receipts.py --preflight", rules)
 
     def test_rules_name_every_constant_they_describe(self):
         rules = rules_text()

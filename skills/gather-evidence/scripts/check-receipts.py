@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check verification receipts against the transcript of the agent that
-wrote them. No model calls. See ../SKILL.md, "Receipts".
+wrote them. No model calls. See ../SKILL.md.
 
 A receipt is one JSON line per claim the agent verified or marker it
 resolved:
