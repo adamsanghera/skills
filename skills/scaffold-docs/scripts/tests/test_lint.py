@@ -10,6 +10,7 @@ from pathlib import Path
 from tests.helpers import READ_VALUES, receipt, status, transcript
 from receipts import transcripts
 from receipts.check import check_receipt, load_receipts
+from receipts.model import JsonObject
 from receipts.report import side_by_side, write_lint
 from receipts.transcripts import own_transcript
 
@@ -63,14 +64,14 @@ class Lint(unittest.TestCase):
                          ["claim: quote 'replicas: 99' isn't in any cited lines"])
 
     def test_findings_kept_in_the_receipt_pass_and_hidden_ones_fail(self):
-        item = {"kind": "file", "source": "orders-worker/values.yaml", "lines": "2", "summary": "Sets 40, so it caps."}
+        item: JsonObject = {"kind": "file", "source": "orders-worker/values.yaml", "lines": "2", "summary": "Sets 40, so it caps."}
         kept = receipt(item, lint=["evidence 1 summary: 'so' (inference)"])
         hidden = receipt(item)
         self.assertEqual(status(kept, READ_VALUES), "pass")
         self.assertEqual(status(hidden, READ_VALUES), "fail")
 
     def test_write_lint_records_findings_in_the_file(self):
-        item = {"kind": "file", "source": "orders-worker/values.yaml", "lines": "2", "summary": "Sets 40, so it caps."}
+        item: JsonObject = {"kind": "file", "source": "orders-worker/values.yaml", "lines": "2", "summary": "Sets 40, so it caps."}
         path = Path(tempfile.mkdtemp()) / "v-10.jsonl"
         path.write_text(json.dumps({"claim": "c", "verdict": "verified", "evidence": [item]}) + "\n")
         write_lint(path, transcript(READ_VALUES), [])
@@ -96,7 +97,7 @@ class Lint(unittest.TestCase):
                 transcripts.PROJECTS = saved
 
     def test_write_lint_reports_receipts_that_will_fail(self):
-        item = {"kind": "file", "source": "never-read.md", "lines": "1", "summary": "A line."}
+        item: JsonObject = {"kind": "file", "source": "never-read.md", "lines": "1", "summary": "A line."}
         path = Path(tempfile.mkdtemp()) / "v-10.jsonl"
         path.write_text(json.dumps({"claim": "c", "verdict": "verified", "marker": "m", "evidence": [item]}) + "\n")
         out = io.StringIO()

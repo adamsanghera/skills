@@ -7,6 +7,7 @@ import json
 import shlex
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
@@ -14,14 +15,16 @@ sys.path.insert(0, str(SCRIPTS))
 from receipts.appendix import parse_appendix  # noqa: E402
 from receipts.check import check_receipt  # noqa: E402
 from receipts.formats import HEADER  # noqa: E402
-from receipts.model import Receipt  # noqa: E402
+from receipts.model import JsonObject, JsonValue, Receipt  # noqa: E402
 from receipts.transcripts import extract_tool_calls  # noqa: E402
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> types.ModuleType:
     """A script without a .py name (or with a dash in it), as a module."""
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_loader(name, loader)
+    if spec is None:
+        raise ImportError(f"can't load {path}")
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
@@ -90,11 +93,11 @@ WEBFETCH = ("WebFetch", {"url": "https://example.com/docs/locks", "prompt": "sum
 QUERY = ("mcp__db__query", {"sql": "select count(*) from orders", "database": "replica"}, '[{"count": 0}]')
 
 
-def receipt(*evidence: dict, **fields) -> "Receipt":
+def receipt(*evidence: JsonObject, **fields: JsonValue) -> Receipt:
     """A receipt; evidence items get a neutral summary unless they bring one."""
-    items = [{"summary": "The cited lines.", **e} for e in evidence]
-    return Receipt.from_json({"marker": "m", "claim": "a claim", "verdict": "verified",
-                                 "evidence": items, **fields})
+    items: list[JsonValue] = [{"summary": "The cited lines.", **e} for e in evidence]
+    data: JsonObject = {"marker": "m", "claim": "a claim", "verdict": "verified", "evidence": items, **fields}
+    return Receipt.from_json(data)
 
 
 def status(rec, *calls):

@@ -53,7 +53,9 @@ class Wrapper(unittest.TestCase):
         jobs = [subprocess.Popen([sys.executable, "-I", str(WRAPPER), "--cwd", d, "--", f"seq {i} {i}"],
                                  stdout=subprocess.PIPE, text=True) for i in range(40)]
         outs = [j.communicate()[0] for j in jobs]
-        ids = [re.search(r"^capture (c-[0-9a-f]+)$", o, re.M).group(1) for o in outs]
+        found = [re.search(r"^capture (c-[0-9a-f]+)$", o, re.M) for o in outs]
+        ids = [m.group(1) for m in found if m]
+        self.assertEqual(len(ids), len(outs))
         self.assertEqual(len(set(ids)), len(ids))
         for i, o in enumerate(outs):
             self.assertEqual(re.findall(r"^\s*\d+\t(.*)$", o, re.M), [str(i)])

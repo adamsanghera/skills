@@ -4,6 +4,7 @@ import unittest
 
 from tests.helpers import capture, receipt, status
 from receipts.absence import absence_problem
+from receipts.model import JsonObject
 
 
 class Absence(unittest.TestCase):
@@ -48,8 +49,8 @@ class Absence(unittest.TestCase):
     def test_high_stakes_absence_needs_two_searches(self):
         one = capture("grep -rn foo python/", [], cid="c-111111")
         two = capture("rg -n 'fo+' python/", [], cid="c-222222")
-        first = {"kind": "command", "capture": "c-111111", "hits": 0}
-        second = {"kind": "command", "capture": "c-222222", "hits": 0}
+        first: JsonObject = {"kind": "command", "capture": "c-111111", "hits": 0}
+        second: JsonObject = {"kind": "command", "capture": "c-222222", "hits": 0}
         self.assertEqual(status(receipt(first, stakes="high"), one, two), "fail")
         self.assertEqual(status(receipt(first, second, stakes="high"), one, two), "pass")
         self.assertEqual(status(receipt(first, stakes="normal"), one), "pass")

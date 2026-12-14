@@ -3,7 +3,7 @@
 
 import re
 
-from .model import MAX_SPAN, Receipt, parse_lines
+from .model import MAX_SPAN, CommandEvidence, Receipt, ToolEvidence, parse_lines
 
 
 # The advisory lint. A summary describes the cited material; deduction,
@@ -34,12 +34,12 @@ def lint(receipt: Receipt, texts: list[str]) -> list[str]:
     it, and the lead reads them beside the evidence."""
     findings = []
     for n, (item, text) in enumerate(zip(receipt.evidence, texts), 1):
-        if item.hits is None:
+        if not (isinstance(item, CommandEvidence) and item.hits == 0):
             span = parse_lines(item.lines) if item.lines else None
             # A tool result has no line numbers the agent saw, so a short one
             # is naturally cited whole.
             if span is None:
-                if item.kind != "tool" or len(text.splitlines()) > MAX_SPAN:
+                if not isinstance(item, ToolEvidence) or len(text.splitlines()) > MAX_SPAN:
                     findings.append(f"evidence {n}: no line range; cite the lines that support the claim")
             elif span[1] - span[0] + 1 > MAX_SPAN:
                 findings.append(f"evidence {n}: cites {span[1] - span[0] + 1} lines; cite the lines that support the claim")

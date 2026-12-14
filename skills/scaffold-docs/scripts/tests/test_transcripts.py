@@ -11,6 +11,7 @@ from tests.helpers import FIXTURES, receipt, recorded_versions
 from receipts import transcripts
 from receipts.check import check_receipt
 from receipts.citations import captures
+from receipts.model import JsonObject
 from receipts.transcripts import ToolCall, extract_tool_calls, find_transcript, is_write, written_paths
 
 
@@ -66,7 +67,7 @@ class RecordedTranscripts(unittest.TestCase):
             caps = captures([c for c in calls if not is_write(c)])
             by_command = {c.command: c.id for c in caps.values()}
             log, grep = by_command.get("git log --oneline -S maxSurge"), by_command.get("grep -rn billing orders-worker")
-            cases = [
+            cases: list[tuple[JsonObject, str]] = [
                 ({"kind": "file", "source": "orders-worker/values.yaml", "lines": "1-3"}, "pass"),
                 ({"kind": "command", "capture": log, "lines": "1"}, "pass"),
                 ({"kind": "command", "capture": log, "hits": 0}, "fail"),

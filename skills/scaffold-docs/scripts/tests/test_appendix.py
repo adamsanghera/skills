@@ -4,6 +4,7 @@ import unittest
 
 from tests.helpers import READ_VALUES, appendix_rows, capture, receipt, transcript
 from receipts.check import check_receipt
+from receipts.model import JsonObject
 
 
 class Methods(unittest.TestCase):
@@ -36,7 +37,7 @@ class Methods(unittest.TestCase):
                 self.assertIn("call-sites", result.reasons[-1])
 
     def test_the_same_tool_call_passes_and_another_aggregation_fails(self):
-        args = {"metric": "txn.duration.max", "aggregation": "max", "range": "7d"}
+        args: JsonObject = {"metric": "txn.duration.max", "aggregation": "max", "range": "7d"}
         same = ("mcp__metrics__query", args, '{"max": 5290}')
         avg = ("mcp__metrics__query", {**args, "aggregation": "avg"}, '{"avg": 37000}')
         rec_same = receipt({"kind": "tool", "tool": "mcp__metrics__query", "args": args},
@@ -48,7 +49,7 @@ class Methods(unittest.TestCase):
 
     def test_a_row_without_a_method_can_only_be_unresolved(self):
         anything = capture("grep -rn idle logs/", ["x"], cid="c-151515")
-        item = {"kind": "command", "capture": "c-151515", "lines": "1"}
+        item: JsonObject = {"kind": "command", "capture": "c-151515", "lines": "1"}
         self.assertEqual(self.check(receipt(item, claim="peak of 1,149 idle sessions"), anything).status, "fail")
         self.assertEqual(self.check(receipt(item, claim="peak of 1,149 idle sessions", verdict="unresolved"), anything).status,
                          "pass")

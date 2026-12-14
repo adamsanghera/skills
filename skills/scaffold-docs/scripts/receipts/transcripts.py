@@ -3,12 +3,15 @@ each returned, finding a session's or sub-agent's transcript, and which
 calls wrote files.
 """
 
+import dataclasses
 import json
 import re
 import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from .model import JsonObject, JsonValue
 
 
 PROJECTS = Path.home() / ".claude" / "projects"
@@ -36,16 +39,22 @@ class ToolCall:
     the tool's own JSON, whose shape differs per tool."""
     id: str
     name: str
-    input: dict
+    input: JsonObject
     result: str = ""
     at: str = ""  # the transcript's timestamp for the call
 
+    def text(self, key: str) -> str:
+        """A string field of the input, or "" when it's missing or not a string."""
+        value = self.input.get(key)
+        return value if isinstance(value, str) else ""
+
     @property
     def command(self) -> str:
-        return self.input.get("command", "") if self.name == "Bash" else ""
+        return self.text("command") if self.name == "Bash" else ""
 
 
-def _text(content) -> str:
+def _text(content: JsonValue) -> str:
+    """The text of a message's content: a string, or the text of its blocks."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -54,37 +63,48 @@ def _text(content) -> str:
     return ""
 
 
+def _content(entry: JsonValue) -> JsonValue:
+    """A transcript line's message content, or None."""
+    message = entry.get("message") if isinstance(entry, dict) else None
+    return message.get("content") if isinstance(message, dict) else None
+
+
 def extract_tool_calls(path: Path) -> list[ToolCall]:
     """Every tool call in a Claude Code transcript, each with its result.
 
     Only user and assistant lines count: other line types (such as
     api-request-blob) can carry a different copy of the same tool result.
     """
-    uses, results = [], {}
+    uses: list[ToolCall] = []
+    results: dict[str, str] = {}
     with open(path, encoding="utf-8") as f:
         lines = f.readlines()
     for line in lines:
-        entry = json.loads(line)
-        if entry.get("type") not in ("user", "assistant"):
+        entry: JsonValue = json.loads(line)
+        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
             continue
-        content = (entry.get("message") or {}).get("content")
+        content = _content(entry)
         if not isinstance(content, list):
             continue
         for b in content:
+            if not isinstance(b, dict):
+                continue
             if b.get("type") == "tool_use":
-                uses.append((b, str(entry.get("timestamp", ""))))
+                inp = b.get("input")
+                uses.append(ToolCall(str(b.get("id", "")), str(b.get("name", "")),
+                                     inp if isinstance(inp, dict) else {}, "", str(entry.get("timestamp", ""))))
             elif b.get("type") == "tool_result":
-                results[b.get("tool_use_id")] = _text(b.get("content"))
-    return [ToolCall(b["id"], b["name"], b.get("input", {}), results.get(b["id"], ""), at) for b, at in uses]
+                results[str(b.get("tool_use_id", ""))] = _text(b.get("content"))
+    return [dataclasses.replace(c, result=results.get(c.id, "")) for c in uses]
 
 
 def brief_of(path: Path) -> str:
     """The first user message of a transcript: a sub-agent's brief."""
     with open(path, encoding="utf-8") as f:
         for line in f:
-            entry = json.loads(line)
-            if entry.get("type") == "user":
-                return _text((entry.get("message") or {}).get("content"))
+            entry: JsonValue = json.loads(line)
+            if isinstance(entry, dict) and entry.get("type") == "user":
+                return _text(_content(entry))
     return ""
 
 
@@ -98,9 +118,17 @@ def own_transcript(receipts_path: Path, session: str) -> Path:
         sys.exit(f"check-receipts: found {len(leads)} transcripts for session {session}")
     agents = sorted((leads[0].with_suffix("") / "subagents").glob("agent-*.jsonl"))
     tail, name = "/".join(receipts_path.parts[-2:]), receipts_path.name
-    for names_it in (lambda p: tail in brief_of(p), lambda p: name in brief_of(p),
-                     lambda p: any(Path(w).name == name for w in written_paths(extract_tool_calls(p)))):
-        found = [p for p in agents if names_it(p)]
+    def brief_names_tail(p: Path) -> bool:
+        return tail in brief_of(p)
+
+    def brief_names_file(p: Path) -> bool:
+        return name in brief_of(p)
+
+    def wrote_file(p: Path) -> bool:
+        return any(Path(w).name == name for w in written_paths(extract_tool_calls(p)))
+
+    for owns in (brief_names_tail, brief_names_file, wrote_file):
+        found = [p for p in agents if owns(p)]
         if len(found) == 1:
             return found[0]
     sys.exit(f"check-receipts: can't tell which sub-agent owns {name}: name it in exactly one brief, "
@@ -162,7 +190,7 @@ def redirect_targets(shell: str) -> list[str]:
 def written_paths(calls: list[ToolCall]) -> list[str]:
     """Files the agent wrote: Edit-style targets, and any Bash redirect or
     tee target, so a file it authored can't be cited as evidence."""
-    paths = [c.input.get("file_path", "") for c in calls if c.name in WRITE_TOOLS]
+    paths = [c.text("file_path") for c in calls if c.name in WRITE_TOOLS]
     for c in calls:
         if c.command:
             paths += redirect_targets(without_heredoc_bodies(c.command))

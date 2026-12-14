@@ -4,12 +4,13 @@ coverage checks.
 """
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from .appendix import method_problem
 from .citations import captures, check_item
 from .lint import lint
-from .model import MethodRow, Receipt, Result
+from .model import CommandEvidence, MethodRow, Receipt, Result
 from .transcripts import ToolCall, is_write, written_paths
 
 
@@ -20,7 +21,7 @@ STATUSES = ["pass", "unconfirmed", "fail"]  # best to worst, for one evidence it
 OK_STATUSES = {"pass", "unresolved"}
 
 
-def check_receipt(receipt: Receipt, calls: list[ToolCall], rows: list[MethodRow] = ()) -> Result:
+def check_receipt(receipt: Receipt, calls: list[ToolCall], rows: Sequence[MethodRow] = ()) -> Result:
     """Check one receipt against every call in its writer's transcript, and
     against the appendix's recorded methods when `rows` are given.
 
@@ -45,7 +46,8 @@ def check_receipt(receipt: Receipt, calls: list[ToolCall], rows: list[MethodRow]
     if tuple(result.lint) != receipt.lint:
         result.status = "fail"
         result.reasons.append("the receipt's lint field doesn't match what --lint finds now: run --lint and keep what it writes")
-    absences = {caps[i.capture].command for i in receipt.evidence if i.hits == 0 and i.capture in caps}
+    absences = {caps[i.capture].command for i in receipt.evidence
+                if isinstance(i, CommandEvidence) and i.hits == 0 and i.capture in caps}
     if receipt.stakes == "high" and len(absences) == 1:
         result.status = "fail"
         result.reasons.append("a high-stakes absence needs two searches with different patterns")

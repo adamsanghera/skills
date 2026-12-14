@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .absence import absence_problem, found_nothing
 from .formats import CAPTURE_HEADER, FETCH_SOURCE, SAVED_HEADER, SAVED_LINE, WRAPPER_NAME
-from .model import Capture, Evidence, parse_lines
+from .model import Capture, CommandEvidence, Evidence, FileEvidence, JsonObject, ToolEvidence, UrlEvidence, parse_lines
 from .transcripts import HARNESS_NOISE, ToolCall
 
 
@@ -63,12 +63,12 @@ def captures(calls: list[ToolCall]) -> dict[str, Capture]:
     inside: the wrapper numbers every line a command prints, so the only
     unnumbered header in its result is its own.
     """
-    out = {}
+    out: dict[str, Capture] = {}
     for c in calls:
         m = CAPTURE_HEADER.search(c.result) if wrapper_command(c) else None
         if not m:
             continue
-        lines = {}
+        lines: dict[int, str] = {}
         for line in c.result[m.end():].splitlines():
             n = READ_LINE.match(line)
             if not n:
@@ -86,9 +86,9 @@ def names_path(text: str, source: str) -> bool:
 
 def file_lines(source: str, calls: list[ToolCall]) -> dict[int, str]:
     """The lines of file `source` that its Read and Grep calls returned."""
-    out = {}
+    out: dict[int, str] = {}
     for c in calls:
-        if c.name == "Read" and names_path(c.input.get("file_path", ""), source):
+        if c.name == "Read" and names_path(c.text("file_path"), source):
             for line in HARNESS_NOISE.sub("", c.result).splitlines():
                 m = READ_LINE.match(line)
                 if m:
@@ -110,18 +110,18 @@ def saved_copies(url: str, calls: list[ToolCall]) -> list[str]:
     ones it read whose first line is fetch-source's header, so a page the
     lead fetched before the fan-out counts too. (A copy the agent wrote
     itself never counts; check_item rejects it.)"""
-    paths = []
+    paths: list[str] = []
     for c in calls:
         words = c.command.split()
         if words and Path(words[0]).name == FETCH_SOURCE:
             paths += [path for u, path in SAVED_LINE.findall(c.result) if same_url(u, url)]
-        elif c.name == "Read" and same_url(SAVED_HEADER.match(c.result).group(1) if SAVED_HEADER.match(c.result) else "", url):
-            paths.append(c.input.get("file_path", ""))
+        elif c.name == "Read" and (header := SAVED_HEADER.match(c.result)) and same_url(header.group(1), url):
+            paths.append(c.text("file_path"))
     return [p for p in paths if p]
 
 
 def fetched_by_webfetch(url: str, calls: list[ToolCall]) -> bool:
-    return any(c.name == "WebFetch" and same_url(c.input.get("url", ""), url) for c in calls)
+    return any(c.name == "WebFetch" and same_url(c.text("url"), url) for c in calls)
 
 
 def cited(lines: dict[int, str], spec: str | None) -> tuple[str | None, list[int]]:
@@ -129,7 +129,10 @@ def cited(lines: dict[int, str], spec: str | None) -> tuple[str | None, list[int
     range, every line the agent saw is cited."""
     if spec is None:
         return "\n".join(lines[n] for n in sorted(lines)), []
-    start, end = parse_lines(spec)
+    span = parse_lines(spec)
+    if span is None:  # parse_evidence rejects these; kept so the types say so
+        return None, []
+    start, end = span
     missing = [n for n in range(start, end + 1) if n not in lines]
     return (None if missing else "\n".join(lines[n] for n in range(start, end + 1))), missing
 
@@ -150,9 +153,10 @@ def version_of(path: str, caps: dict[str, Capture]) -> str:
 def reader_of(path: str, spec: str | None, calls: list[ToolCall]) -> ToolCall | None:
     """The Read or Grep call that returned the cited lines of `path` (with
     no range, the first that returned any)."""
-    if spec is None:
+    span = parse_lines(spec) if spec is not None else None
+    if span is None:
         return next((c for c in calls if file_lines(path, [c])), None)
-    start, end = parse_lines(spec)
+    start, end = span
     for c in calls:
         got = file_lines(path, [c])
         if all(n in got for n in range(start, end + 1)):
@@ -164,48 +168,67 @@ def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: 
     """(status, why, text, access): status is "pass", "unconfirmed" or
     "fail", text is the checker's copy of what the item cites, and access
     says how and when the agent got it, all derived from the transcript."""
-    if item.kind == "command":
-        cap = caps.get(item.capture)
-        if cap is None:
-            return "fail", f"no scripts/evidence call printed capture {item.capture}", "", ""
-        access = f"scripts/evidence in {cap.cwd} at {when(cap.at)}, " + (f"rev {cap.rev}" if cap.rev != "-" else "not a git repo")
-        if item.hits == 0:
-            problem = absence_problem(cap.command)
-            if problem:
-                return "fail", problem, cap.command, access
-            if found_nothing(cap):
-                return "pass", "", f"$ {cap.command}\n(no output)", access
-            return "fail", f"{cap.command!r} printed output, not 0 hits", cap.command, access
-        text, missing = cited(cap.lines, item.lines)
-        if text is None:
-            return "fail", f"capture {cap.id} has no output lines {missing[:3]}", cap.command, access
-        return "pass", "", f"$ {cap.command}\n{text}", access
+    if isinstance(item, CommandEvidence):
+        return check_command(item, caps)
+    if isinstance(item, ToolEvidence):
+        return check_tool(item, calls)
+    return check_file_or_page(item, calls, written, caps)
 
-    if item.kind == "tool":
-        hits = [c for c in calls if c.name == item.tool and matches(c, item.args)]
-        if not hits:
-            return "fail", f"no {item.tool} call with args {item.args or {}}", "", ""
-        if any(c.input != hits[-1].input for c in hits):
-            return "fail", f"{len(hits)} different {item.tool} calls match args {item.args or {}}; add args that pick one", "", ""
-        # Identical calls are one query run again; its latest result counts.
-        access = f"{item.tool} with {json.dumps(hits[-1].input, sort_keys=True)[:200]} at {when(hits[-1].at)}"
-        result = HARNESS_NOISE.sub("", hits[-1].result).strip("\n").splitlines()
-        text, missing = cited(dict(enumerate(result, 1)), item.lines)
-        if text is None:
-            return "fail", f"the {item.tool} result has no lines {missing[:3]}", "", access
-        return "pass", "", text, access
 
+def check_command(item: CommandEvidence, caps: dict[str, Capture]) -> tuple[str, str, str, str]:
+    cap = caps.get(item.capture)
+    if cap is None:
+        return "fail", f"no scripts/evidence call printed capture {item.capture}", "", ""
+    access = f"scripts/evidence in {cap.cwd} at {when(cap.at)}, " + (f"rev {cap.rev}" if cap.rev != "-" else "not a git repo")
+    if item.hits == 0:
+        problem = absence_problem(cap.command)
+        if problem:
+            return "fail", problem, cap.command, access
+        if found_nothing(cap):
+            return "pass", "", f"$ {cap.command}\n(no output)", access
+        return "fail", f"{cap.command!r} printed output, not 0 hits", cap.command, access
+    text, missing = cited(cap.lines, item.lines)
+    if text is None:
+        return "fail", f"capture {cap.id} has no output lines {missing[:3]}", cap.command, access
+    return "pass", "", f"$ {cap.command}\n{text}", access
+
+
+def check_tool(item: ToolEvidence, calls: list[ToolCall]) -> tuple[str, str, str, str]:
+    hits = [c for c in calls if c.name == item.tool and matches(c, item.args)]
+    if not hits:
+        return "fail", f"no {item.tool} call with args {item.args or {}}", "", ""
+    if any(c.input != hits[-1].input for c in hits):
+        return "fail", f"{len(hits)} different {item.tool} calls match args {item.args or {}}; add args that pick one", "", ""
+    # Identical calls are one query run again; its latest result counts.
+    access = f"{item.tool} with {json.dumps(hits[-1].input, sort_keys=True)[:200]} at {when(hits[-1].at)}"
+    result = HARNESS_NOISE.sub("", hits[-1].result).strip("\n").splitlines()
+    text, missing = cited(dict(enumerate(result, 1)), item.lines)
+    if text is None:
+        return "fail", f"the {item.tool} result has no lines {missing[:3]}", "", access
+    return "pass", "", text, access
+
+
+def fetch_stamp(lines: dict[int, str]) -> dict[str, str]:
+    """The fetched: and modified: values from a saved page's header lines."""
+    stamp = {}
+    for n in range(1, 5):
+        m = re.match(r"(fetched|modified): (.*)", lines.get(n, ""))
+        if m:
+            stamp[m.group(1)] = m.group(2)
+    return stamp
+
+
+def check_file_or_page(item: FileEvidence | UrlEvidence, calls: list[ToolCall], written: list[str],
+                       caps: dict[str, Capture]) -> tuple[str, str, str, str]:
     path, fetched = item.source, ""
-    if item.kind == "url":
+    if isinstance(item, UrlEvidence):
         copies = saved_copies(item.source, calls)
         if not copies and fetched_by_webfetch(item.source, calls):
             return "unconfirmed", f"{item.source} came from WebFetch, a summary; fetch it with fetch-source.py and cite the saved file", "", "WebFetch"
         if not copies:
             return "fail", f"fetch-source.py never saved {item.source}", "", ""
         path = copies[-1]
-        head = file_lines(path, calls)
-        stamp = {k: v for k, v in (re.match(r"(fetched|modified): (.*)", head.get(n, "")).groups()
-                                   for n in range(1, 5) if re.match(r"(fetched|modified): ", head.get(n, "")))}
+        stamp = fetch_stamp(file_lines(path, calls))
         fetched = f"fetch-source.py at {when(stamp.get('fetched', ''))}, page modified {stamp.get('modified', 'unknown')}; "
     if any(names_path(w, path) for w in written):
         return "fail", f"the agent wrote {path} itself", "", ""
@@ -217,10 +240,12 @@ def check_item(item: Evidence, calls: list[ToolCall], written: list[str], caps: 
         return "fail", f"lines {missing[:3]} of {path} never appear in a Read or Grep result", "", fetched
     reader = reader_of(path, item.lines, calls)
     read = f"{reader.name} at {when(reader.at)}" if reader else "read in pieces"
-    access = fetched + read + ("" if item.kind == "url" else f", {version_of(reader.input.get('file_path', path) if reader else path, caps)}")
-    return "pass", "", text, access
+    if isinstance(item, UrlEvidence):
+        return "pass", "", text, fetched + read
+    version = version_of((reader.text("file_path") if reader else "") or path, caps)
+    return "pass", "", text, f"{read}, {version}"
 
 
-def matches(call: ToolCall, args: dict | None) -> bool:
+def matches(call: ToolCall, args: JsonObject | None) -> bool:
     """The call's input has every one of `args`, with the same values."""
     return all(call.input.get(k) == v for k, v in (args or {}).items())

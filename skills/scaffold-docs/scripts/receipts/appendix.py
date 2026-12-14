@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from .citations import matches
-from .model import MethodRow, Receipt
+from .model import Capture, CommandEvidence, JsonValue, MethodRow, Receipt, ToolEvidence
 from .transcripts import ToolCall
 
 
@@ -42,13 +42,16 @@ def parse_appendix(path: Path) -> list[MethodRow]:
         method = m.group(1).strip() if m else ""
         if method.startswith("tool:"):
             name, _, args = method[len("tool:"):].strip().partition(" ")
-            rows.append(MethodRow(rid, value, tool=name, args=json.loads(args) if args.strip() else {}))
+            parsed: JsonValue = json.loads(args) if args.strip() else {}
+            if not isinstance(parsed, dict):
+                raise ValueError(f"appendix row {rid}: a tool method's args are a JSON object")
+            rows.append(MethodRow(rid, value, tool=name, args=parsed))
         else:
             rows.append(MethodRow(rid, value, command=method or None))
     return rows
 
 
-def method_problem(receipt: Receipt, rows: list[MethodRow], calls: list[ToolCall], caps: dict[str, "Capture"]) -> str | None:
+def method_problem(receipt: Receipt, rows: list[MethodRow], calls: list[ToolCall], caps: dict[str, Capture]) -> str | None:
     """Why the receipt can't verify or disprove an appendix number, or None.
 
     A claim that states an appendix row's value, or cites the row by ID in
@@ -66,9 +69,10 @@ def method_problem(receipt: Receipt, rows: list[MethodRow], calls: list[ToolCall
         if not (row.command or row.tool):
             return f"appendix row {row.id} records no method, so its number ({row.value}) can only be unresolved"
         if row.command:
-            ran = any(i.capture in caps and caps[i.capture].command == row.command for i in receipt.evidence)
+            ran = any(isinstance(i, CommandEvidence) and i.capture in caps and caps[i.capture].command == row.command
+                      for i in receipt.evidence)
         else:
-            ran = any(i.kind == "tool" and i.tool == row.tool and any(
+            ran = any(isinstance(i, ToolEvidence) and i.tool == row.tool and any(
                 c.name == row.tool and matches(c, row.args) and matches(c, i.args) for c in calls)
                 for i in receipt.evidence)
         if not ran:

@@ -46,7 +46,9 @@ class FetchSource(unittest.TestCase):
         self.assertEqual(SAVED_LINE.findall(line), [("https://example.com/a", "sources/example-com-a.txt")])
         header = SAVED_FILE_HEADER.format(url="https://example.com/a", fetched="t", modified="m", type="text/html")
         as_read = "".join(f"{n}\t{line}\n" for n, line in enumerate(header.splitlines(), 1))
-        self.assertEqual(SAVED_HEADER.match(as_read).group(1), "https://example.com/a")
+        match = SAVED_HEADER.match(as_read)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1) if match else None, "https://example.com/a")
 
 
 if __name__ == "__main__":
