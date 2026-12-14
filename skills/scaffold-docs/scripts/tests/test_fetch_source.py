@@ -1,10 +1,35 @@
 """Tests for fetch-source.py."""
 
+import gzip
 import unittest
+import zlib
 
 from tests.helpers import fs
 from receipts.formats import SAVED, SAVED_FILE_HEADER, SAVED_HEADER, SAVED_LINE
 from receipts.formats import SAVED_LINE
+
+
+class Decompress(unittest.TestCase):
+    """Servers may compress whatever the request asked for."""
+
+    PAGE = b"<html><body><p>Row locks are held until commit.</p></body></html>"
+
+    def test_gzip_by_header_or_by_magic_bytes(self):
+        packed = gzip.compress(self.PAGE)
+        self.assertEqual(fs.decompress(packed, "gzip"), self.PAGE)
+        self.assertEqual(fs.decompress(packed, ""), self.PAGE)
+
+    def test_deflate_with_and_without_the_zlib_wrapper(self):
+        self.assertEqual(fs.decompress(zlib.compress(self.PAGE), "deflate"), self.PAGE)
+        raw = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        self.assertEqual(fs.decompress(raw.compress(self.PAGE) + raw.flush(), "deflate"), self.PAGE)
+
+    def test_identity_passes_through(self):
+        self.assertEqual(fs.decompress(self.PAGE, "identity"), self.PAGE)
+
+    def test_an_encoding_it_cant_decode_is_an_error_not_garbage(self):
+        with self.assertRaises(ValueError):
+            fs.decompress(b"\x0b\x02\x80", "br")
 
 
 class FetchSource(unittest.TestCase):

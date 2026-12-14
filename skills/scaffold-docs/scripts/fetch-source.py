@@ -18,8 +18,10 @@ Exit 0 on success, 1 when the fetch fails.
 """
 
 import argparse
+import gzip
 import re
 import sys
+import zlib
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -31,6 +33,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from receipts.formats import SAVED, SAVED_FILE_HEADER  # noqa: E402
 
 TIMEOUT_SECONDS = 30
+GZIP_MAGIC = b"\x1f\x8b"
+MAX_UNDECODABLE = 0.01  # share of U+FFFD characters past which a body isn't text
+try:  # Python 3.14+ ships zstd; ask for it only when we can decode it
+    from compression import zstd
+except ImportError:
+    zstd = None
+ACCEPT_ENCODING = "gzip, deflate" + (", zstd" if zstd is not None else "")
 MAX_SLUG = 80
 USER_AGENT = "fetch-source/1"
 
@@ -73,15 +82,37 @@ def slug_for(url: str) -> str:
     return slug[:MAX_SLUG] or "page"
 
 
+def decompress(data: bytes, encoding: str) -> bytes:
+    """`data` undone of its Content-Encoding. Some servers compress whatever
+    the request asked for, so gzip's magic bytes are honoured even when the
+    header doesn't name it."""
+    encoding = encoding.strip().lower()
+    if encoding in ("gzip", "x-gzip") or data[:2] == GZIP_MAGIC:
+        return gzip.decompress(data)
+    if encoding == "deflate":
+        try:
+            return zlib.decompress(data)
+        except zlib.error:  # some servers send raw deflate, without the zlib wrapper
+            return zlib.decompress(data, -zlib.MAX_WBITS)
+    if encoding == "zstd" and zstd is not None:
+        return zstd.decompress(data)
+    if encoding in ("", "identity"):
+        return data
+    raise ValueError(f"the page came {encoding}-compressed, which this Python can't decode")
+
+
 def fetch(url: str) -> tuple[str, str, str]:
     """(text, content type, Last-Modified or "-") of `url`."""
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": ACCEPT_ENCODING})
     with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
         ctype = resp.headers.get_content_type()
         modified = resp.headers.get("Last-Modified") or "-"
-        body = resp.read().decode(resp.headers.get_content_charset() or "utf-8", errors="replace")
+        raw = decompress(resp.read(), resp.headers.get("Content-Encoding", ""))
+        body = raw.decode(resp.headers.get_content_charset() or "utf-8", errors="replace")
     if not ctype.startswith("text/") and ctype not in ("application/json", "application/xml"):
         raise ValueError(f"{ctype} is not text")
+    if body and body.count("\ufffd") > len(body) * MAX_UNDECODABLE:
+        raise ValueError("the body isn't readable text (still compressed, or the wrong charset)")
     return (html_to_text(body) if ctype == "text/html" else body), ctype, modified
 
 
